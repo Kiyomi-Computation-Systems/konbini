@@ -15,5 +15,5 @@
       (false (search name text :test #'char-equal) "the fragment holds ~A" name))))
 
 (define-test the-operation-documents-its-statuses
-  (is equal '("200" "400" "403" "406" "413" "422" "500" "503")
+  (is equal '("200" "400" "403" "406" "413" "422" "431" "500" "503")
       (sort (documented-statuses "reader.listFeeds") #'string<)))

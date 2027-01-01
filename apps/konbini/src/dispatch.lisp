@@ -56,7 +56,7 @@ every state of the application.
 METHOD is a keyword. TARGET is the raw request target, undecoded, query and
 all. HEADERS is an alist of (lowercase-name . value) strings as the server gave
 them. PEER-ADDRESS is the address of the connection's other end. SERVER-STATUS
-is 400 or 500 when the server could not make a request of what it read and asks
+is 400, 431 or 500 when the server could not make a request of what it read and asks
 for the answer in its place: TARGET and HEADERS are then only for the record.
 READ-CHUNK gives the body as KONBINI.LIB.HTTP:READ-BODY-WITHIN asks: an octet
 vector at each call, NIL at the end; it may signal REQUEST-BODY-UNREADABLE.
@@ -73,7 +73,8 @@ CLIENT-REQUEST-ID? it is recorded in the event \"client_request_id\".
 
 In order:
 
-- SERVER-STATUS: the Problem malformed_request (400) or internal_error (500).
+- SERVER-STATUS: the Problem malformed_request (400), request_header_fields_too_large
+  (431) or internal_error (500).
 - PARSE-REQUEST-TARGET refuses the target, or DECLARED-LENGTH the
   Content-Length, or there is a Transfer-Encoding that is not \"chunked\": the
   Problem malformed_request.
@@ -160,7 +161,7 @@ every admitted path would be unknown; no request is admitted then."
   (check-type target string)
   (check-type headers list)
   (check-type peer-address string)
-  (check-type server-status (or null (member 400 500)))
+  (check-type server-status (or null (member 400 431 500)))
   (check-type read-chunk function)
   (let ((began (%now application)))
     (multiple-value-bind (request-id failure)
@@ -239,9 +240,10 @@ which. A closed pool is a failure. This is the one place for every service."
   "Three values: the response without its X-Request-ID, and the operation
 identifier and the service's name when a route was found. See HANDLE-REQUEST!."
   (if server-status
-      (if (= server-status 400)
-          (%problem-answer application request-id "malformed_request")
-          (%failed-request! application "application" request-id))
+      (ecase server-status
+        (400 (%problem-answer application request-id "malformed_request"))
+        (431 (%problem-answer application request-id "request_header_fields_too_large"))
+        (500 (%failed-request! application "application" request-id)))
       (multiple-value-bind (path query) (parse-request-target target)
         (multiple-value-bind (length length?) (declared-length headers)
           (if (or (null path) (not length?) (not (%transfer-coding-taken? headers)))

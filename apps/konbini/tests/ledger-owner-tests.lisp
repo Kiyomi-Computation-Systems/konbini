@@ -179,17 +179,17 @@ it."
   ;; hold the same numbers over KS-PROFILE.
   ;; WATCHED: getOwnAccount given to the test of the tokens; a 404 more of updateOwnAccount
   (let ((recorder (make-ct-recorder :document (ksl-full-document))))
-    (dolist (row '((every-documented-answer-on-accounts-is-given-and-no-other . 62)
-                   (every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other . 59)
+    (dolist (row '((every-documented-answer-on-accounts-is-given-and-no-other . 67)
+                   (every-documented-answer-of-the-operations-on-tokens-is-given-and-no-other . 64)
                    (every-documented-answer-of-the-operations-on-sessions-is-given-and-no-other
-                    . 41)
-                   (every-documented-answer-of-the-setup-tokens-is-given-and-no-other . 24)
-                   (every-documented-answer-of-the-password-change-is-given-and-no-other . 11)
+                    . 45)
+                   (every-documented-answer-of-the-setup-tokens-is-given-and-no-other . 26)
+                   (every-documented-answer-of-the-password-change-is-given-and-no-other . 12)
                    (every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other
-                    . 72)
-                   (every-documented-answer-of-the-sign-in-is-given-and-no-other . 11)
-                   (every-documented-answer-of-the-audit-events-is-given-and-no-other . 10)
-                   (every-documented-answer-of-the-deletions-is-given-and-no-other . 59)))
+                    . 78)
+                   (every-documented-answer-of-the-sign-in-is-given-and-no-other . 12)
+                   (every-documented-answer-of-the-audit-events-is-given-and-no-other . 11)
+                   (every-documented-answer-of-the-deletions-is-given-and-no-other . 64)))
       (is = (cdr row) (length (ks-ledger-findings recorder (ksl-owned-pointers (car row))))
           "~A" (car row)))))
 

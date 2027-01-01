@@ -614,6 +614,7 @@ documented is a finding here too."
           (let* ((callers (ctf-callers! recorder application port path))
                  (session (ctf-callers-session callers)))
             (ct-operational! recorder port)
+            (ct-large-heads! recorder port)
             (ctf-before-handler! recorder port callers)
             (ctf-refused-callers! recorder port callers)
             (ctf-successes! recorder port callers)

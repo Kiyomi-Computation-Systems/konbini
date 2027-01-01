@@ -115,6 +115,7 @@ stand until Phases 4 to 6, so it is not released."
                (:file "dispatch-tests")
                (:file "mounts-tests")
                (:file "boundary-tests")
+               (:file "request-head-tests")
                (:file "stage-tests")
                (:file "collection-tests")
                (:file "checkpoint-tests")

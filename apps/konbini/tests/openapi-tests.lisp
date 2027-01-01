@@ -431,10 +431,13 @@ these routes too."
       (dolist (path '("/health" "/health/ready" "/openapi.json"))
         (let ((refused (handle-request! application :get path
                                         :headers '(("content-length" . "x"))))
+              (large (handle-request! application :unknown "" :server-status 431))
               (failed (handle-request! application :get path :server-status 500)))
           (is = 400 (first refused) "~A" path)
+          (is = 431 (first large) "~A" path)
           (is = 500 (first failed) "~A" path)
           (true (oa-documented-status? document path 400) "400 of ~A" path)
+          (true (oa-documented-status? document path 431) "431 of ~A" path)
           (true (oa-documented-status? document path 500) "500 of ~A" path))))
     (stop-application! application)))
 

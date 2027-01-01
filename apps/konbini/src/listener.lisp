@@ -31,6 +31,8 @@
 ;;;;   body is empty. Its 503 past the accept limit has an empty body. What it
 ;;;;   writes straight to the socket (a request line it cannot read) is left as
 ;;;;   it is (decision 13).
+;;;; - The head of a request is at most 16384 octets, counted while it is read, and a
+;;;;   longer one is answered 431 by the application: see "The request head".
 ;;;; - The Host header is read before Clack, which splits it at colons: a
 ;;;;   malformed one is answered 400, and a bracketed IPv6 address is served
 ;;;;   without Clack's request conversion.
@@ -38,8 +40,8 @@
 ;;;;   (Hunchentoot would call it text/html).
 ;;;; - Nothing is printed (CD-14): a warning on a request thread and a response
 ;;;;   that cannot be written are handed to the handler as notices.
-;;;; - Nothing but ERROR and WARNING is handled, on the listener's thread or on
-;;;;   a request thread.
+;;;; - Nothing but ERROR, WARNING and REQUEST-HEAD-TOO-LARGE, which is neither, is
+;;;;   handled, on the listener's thread or on a request thread.
 
 (in-package #:konbini.app)
 
@@ -175,6 +177,109 @@ fifteen seconds nothing more is tried."
   (mapcar (lambda (header)
             (cons (string-downcase (string (car header))) (copy-seq (cdr header))))
           (hunchentoot:headers-in* request)))
+
+;;; The request head: the request line and the header lines, through the empty line
+;;; that ends them. Hunchentoot reads a line of any length, so the bound is in the stream
+;;; it reads from (ADR 0003, "Request limits"; FL-APP-24).
+
+(defconstant +head-octets+ 16384
+  "The most octets of a request's head, its empty line included.")
+
+(define-condition request-head-too-large (condition)
+  ((stream :initarg :stream :reader request-head-too-large-stream
+           :documentation "The connection's own stream, to answer on."))
+  (:documentation "The head of a request needs more than +HEAD-OCTETS+ octets. It is
+signalled with ERROR and yet is no ERROR: Hunchentoot handles every ERROR of a
+connection by closing it, nearer than any handler of this file."))
+
+(defclass head-bounded-stream (sb-gray:fundamental-binary-input-stream
+                               sb-gray:fundamental-binary-output-stream)
+  ((connection :initarg :connection :reader %bounded-connection
+               :documentation "The connection's own stream.")
+   (octets :initform 0 :accessor %head-octets-read
+           :documentation "The octets of the head read so far, or NIL once it has ended.")
+   (ending :initform 0 :accessor %head-ending
+           :documentation "How many octets of CR LF CR LF the last ones read are."))
+  (:documentation "A connection whose input is bounded until the head of its one request
+has been read, and which is the connection itself in every other way. The thread of the
+connection alone uses it."))
+
+(defun %bound-head (connection)
+  "CONNECTION, a binary stream for input and output, with the bound on the head."
+  (make-instance 'head-bounded-stream :connection connection))
+
+(defun %connection-of (stream)
+  "The connection under STREAM when it is a HEAD-BOUNDED-STREAM, else STREAM."
+  (if (typep stream 'head-bounded-stream)
+      (%bounded-connection stream)
+      stream))
+
+(defun %next-ending (ending octet)
+  "How many octets of CR LF CR LF end what has been read, when ENDING did before
+OCTET. Chunga ends a line at CR LF and at nothing else, so LF LF ends no head. A head
+that it ends at a line of white space is not seen to end here: %BODY-READER reads past
+this stream."
+  (cond ((= octet 13) (if (= ending 2) 3 1))
+        ((and (= octet 10) (oddp ending)) (1+ ending))
+        (t 0)))
+
+(defun %note-head-octet! (stream octet)
+  "Count OCTET, read from STREAM's connection, as one of the head."
+  (let ((ending (%next-ending (%head-ending stream) octet)))
+    (setf (%head-ending stream) ending
+          (%head-octets-read stream) (if (= ending 4)
+                                         nil
+                                         (1+ (%head-octets-read stream))))))
+
+(defmethod sb-gray:stream-read-byte ((stream head-bounded-stream))
+  "The next octet, or :EOF. REQUEST-HEAD-TOO-LARGE in place of reading the octet past
+the bound."
+  (let ((octets (%head-octets-read stream))
+        (connection (%bounded-connection stream)))
+    (when (and octets (>= octets +head-octets+))
+      (error 'request-head-too-large :stream connection))
+    (let ((octet (read-byte connection nil :eof)))
+      (when (and octets (integerp octet))
+        (%note-head-octet! stream octet))
+      octet)))
+
+(defmethod sb-gray:stream-read-sequence ((stream head-bounded-stream) sequence
+                                         &optional (start 0) end)
+  "As READ-SEQUENCE: an octet at a time while the head lasts."
+  (let ((end (or end (length sequence))))
+    (nlet next ((index start))
+      (cond ((>= index end) index)
+            ((null (%head-octets-read stream))
+             (read-sequence sequence (%bounded-connection stream) :start index :end end))
+            (t (let ((octet (read-byte stream nil nil)))
+                 (if octet
+                     (progn (setf (elt sequence index) octet)
+                            (next (1+ index)))
+                     index)))))))
+
+(defmethod stream-element-type ((stream head-bounded-stream))
+  '(unsigned-byte 8))
+
+(defmethod sb-gray:stream-listen ((stream head-bounded-stream))
+  (listen (%bounded-connection stream)))
+
+(defmethod sb-gray:stream-write-byte ((stream head-bounded-stream) octet)
+  (write-byte octet (%bounded-connection stream)))
+
+(defmethod sb-gray:stream-write-sequence ((stream head-bounded-stream) sequence
+                                          &optional (start 0) end)
+  (write-sequence sequence (%bounded-connection stream) :start start :end end))
+
+(defmethod sb-gray:stream-force-output ((stream head-bounded-stream))
+  (force-output (%bounded-connection stream)))
+
+(defmethod sb-gray:stream-finish-output ((stream head-bounded-stream))
+  (finish-output (%bounded-connection stream)))
+
+(defmethod close ((stream head-bounded-stream) &key abort)
+  "Close the connection too."
+  (close (%bounded-connection stream) :abort abort)
+  (call-next-method))
 
 ;;; The request body. Hunchentoot's chunked reader (Chunga) allocates a buffer
 ;;; of each announced chunk's size before it gives out one octet, so a client's
@@ -365,12 +470,15 @@ chunked framing: REQUEST-BODY-UNREADABLE once it is true."
   "A function of no argument that gives the next octets of REQUEST's body, or
 NIL at its end, for READ-BODY-WITHIN. Nothing is read until it is called, and
 it signals REQUEST-BODY-UNREADABLE for a body it cannot read. A request that
-declares neither a length nor the chunked coding has no body."
+declares neither a length nor the chunked coding has no body. The octets come from the
+connection itself, not through the stream that bounds the head."
   (let ((stream (hunchentoot::content-stream request)))
     (multiple-value-bind (length length?) (declared-length (%request-headers request))
       (let ((reader (cond ((chunga:chunked-stream-input-chunking-p stream)
-                           (%chunked-reader (chunga:chunked-stream-stream stream)))
-                          ((and length? length) (%length-reader stream length))
+                           (%chunked-reader
+                            (%connection-of (chunga:chunked-stream-stream stream))))
+                          ((and length? length)
+                           (%length-reader (%connection-of stream) length))
                           (t (constantly nil)))))
         (lambda ()
           (handler-case (funcall reader)
@@ -385,6 +493,13 @@ declares neither a length nor the chunked coding has no body."
         :server-status server-status
         ;; none for an answer in the server's place, which reads no body
         :read-chunk (if server-status (constantly nil) (%body-reader request))))
+
+(defun %unread-arrival (server-status)
+  "What the handler is given when the server has no request to hand over, since it did
+not read the whole head: an answer of SERVER-STATUS is asked for, and nothing is said of
+the request."
+  (list :method :unknown :target "" :headers '() :peer-address ""
+        :server-status server-status :read-chunk (constantly nil)))
 
 (defun %wire-response (response)
   "RESPONSE as Clack writes it: the body in octets, a Server header that
@@ -410,7 +525,8 @@ Hunchentoot then leaves out, and no Content-Type where RESPONSE has none."
 notes the request and the acceptor's timeouts, and writes the response. The
 methods on Hunchentoot below call it too, with an environment of one key:
 :KONBINI-SERVER-STATUS, to answer in the server's place, :KONBINI-WARNING or
-:KONBINI-FAILURE."
+:KONBINI-FAILURE; or of two, :KONBINI-UNWRITTEN and :REQUEST-ID, the condition that
+ended the writing of an answer and the answer's identifier."
   (lambda (env)
     (let ((acceptor hunchentoot:*acceptor*)
           (server-status (getf env :konbini-server-status))
@@ -419,6 +535,11 @@ methods on Hunchentoot below call it too, with an environment of one key:
         (warning (%notice handler "server_warning" warning nil))
         ((getf env :konbini-failure)
          (%notice handler "server_answer_failed" (getf env :konbini-failure) nil))
+        ((getf env :konbini-unwritten)
+         (%notice handler "response_write_failed" (getf env :konbini-unwritten)
+                  (getf env :request-id)))
+        ((eql server-status 431)
+         (%wire-response (funcall handler (%unread-arrival server-status))))
         (server-status
          (%wire-response
           (funcall handler (%arrival hunchentoot:*request*
@@ -520,17 +641,98 @@ the one thing the application takes from Clack's environment, the raw target."
           (setf (hunchentoot:header-out (first rest)) (second rest)))
       (next (cddr rest)))))
 
+(defmethod hunchentoot:initialize-connection-stream
+    ((acceptor clack.handler.hunchentoot::clack-acceptor) stream)
+  "Bound the head of the connection's one request."
+  (%bound-head (call-next-method)))
+
+(defconstant +refused-head-octets+ 262144
+  "The most octets read and thrown away after a head was refused.")
+
+(defun %end-output! (connection)
+  "Say on CONNECTION, a socket's stream, that no more is written: shutdown(2) with
+SHUT_WR, which is 1. The result is not looked at: a connection that is gone needs none."
+  (sb-alien:alien-funcall
+   (sb-alien:extern-alien "shutdown" (function sb-alien:int sb-alien:int sb-alien:int))
+   (sb-sys:fd-stream-fd connection) 1)
+  (values))
+
+(defun %discard-input! (connection)
+  "Read what CONNECTION, a socket's stream, still receives and throw it away, until its
+end, +REFUSED-HEAD-OCTETS+ octets or one second of real time. A socket closed with octets
+unread resets the connection, and the client may then lose the answer."
+  (let ((deadline (+ (get-internal-real-time) internal-time-units-per-second)))
+    (nlet next ((octets 0))
+      (let ((remaining (- deadline (get-internal-real-time))))
+        (when (and (< octets +refused-head-octets+)
+                   (plusp remaining)
+                   (or (listen connection)
+                       (sb-sys:wait-until-fd-usable
+                        (sb-sys:fd-stream-fd connection) :input
+                        (/ remaining internal-time-units-per-second) nil))
+                   (read-byte connection nil nil))
+          (next (1+ octets)))))))
+
+(defun %write-answer! (connection status headers body)
+  "Write a whole response to CONNECTION: STATUS, the header plist HEADERS without the
+names whose value is NIL, and BODY, octets."
+  (let ((head (with-output-to-string (out)
+                (flet ((line (control &rest arguments)
+                         (format out "~?~C~C" control arguments #\Return #\Linefeed)))
+                  (line "HTTP/1.1 ~D ~A" status (hunchentoot:reason-phrase status))
+                  (nlet next ((rest (list* :content-length (length body)
+                                           :date (hunchentoot:rfc-1123-date)
+                                           :connection "close"
+                                           headers)))
+                    (unless (endp rest)
+                      (when (second rest)
+                        (line "~A: ~A" (string-capitalize (first rest)) (second rest)))
+                      (next (cddr rest))))
+                  (line "")))))
+    (write-sequence (sb-ext:string-to-octets head :external-format :latin-1) connection)
+    (write-sequence body connection)
+    (finish-output connection)))
+
+(defun %refuse-head! (acceptor connection)
+  "Answer 431 on CONNECTION with the application's Problem, in place of a request whose
+head was not read to its end. It is called where the condition was signalled, so that
+Hunchentoot has not closed the connection yet. An ERROR of the application gives an empty
+body, and both that and a failed write are notices."
+  (let ((app (clack.handler.hunchentoot::acceptor-app acceptor)))
+    (destructuring-bind (status headers body)
+        (handler-case (funcall app (list :konbini-server-status 431))
+          (error (condition)
+            (funcall app (list :konbini-failure condition))
+            (list 431 '() (make-array 0 :element-type '(unsigned-byte 8)))))
+      (handler-case (progn (%write-answer! connection status headers body)
+                           (%end-output! connection))
+        (error (condition)
+          (funcall app (list :konbini-unwritten condition
+                             :request-id (getf headers :x-request-id)))))
+      (%discard-input! connection))))
+
 (defmethod hunchentoot:process-connection :around
     ((acceptor clack.handler.hunchentoot::clack-acceptor) (socket standard-object))
   "A warning on a request thread would be printed to standard error as text;
-it is handed to the handler as a notice. The socket is specialized so that this
+it is handed to the handler as a notice. A head over the bound is answered here, and the
+connection is then left to Hunchentoot to close. The socket is specialized so that this
 method does not replace the one of Clack's handler."
   (handler-bind ((warning (lambda (condition)
                             (funcall (clack.handler.hunchentoot::acceptor-app acceptor)
                                      (list :konbini-warning condition))
                             (when (find-restart 'muffle-warning condition)
                               (muffle-warning condition)))))
-    (call-next-method)))
+    (block connection
+      (handler-bind ((request-head-too-large
+                       (lambda (condition)
+                         ;; Hunchentoot's handler does not stand here, and an ERROR that
+                         ;; nothing handles ends the process. What can be told has been:
+                         ;; this is a reset while the rest is read, or a failed notice.
+                         (handler-case
+                             (%refuse-head! acceptor (request-head-too-large-stream condition))
+                           (error () nil))
+                         (return-from connection nil))))
+        (call-next-method)))))
 
 (defun %connect-or-nil (address port)
   "A connected socket to ADDRESS and PORT, or NIL when the connection fails."
@@ -630,8 +832,10 @@ it is serving.
      :server-status STATUS :read-chunk FUNCTION)
 
   TARGET is the raw request target, undecoded; HEADERS (lowercase-name .
-  value) strings; STATUS NIL, or 400 or 500 when the server could not make a
-  request of what it read and asks for the answer in its place. READ-CHUNK is
+  value) strings; STATUS NIL, or 400, 431 or 500 when the server could not make a
+  request of what it read and asks for the answer in its place. With 431 the head is
+  longer than 16384 octets and was not read to its end: METHOD is :UNKNOWN, and TARGET,
+  HEADERS and PEER-ADDRESS are empty. READ-CHUNK is
   a function of no argument that gives the next octets of the body, a
   (simple-array (unsigned-byte 8) (*)), or NIL at its end, and signals
   REQUEST-BODY-UNREADABLE (bad framing, an early end, a read that failed);

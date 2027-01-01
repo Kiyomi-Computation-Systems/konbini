@@ -134,8 +134,9 @@ ADR 0003 =503 service_unavailable= Problem with a =Retry-After= header. It
 describes the answer the ADR 0007 admission gate gives an =/api= request over
 =application.request.max-in-flight=. The base also owns one response
 component for each status the request path can answer before a handler runs:
-=400=, =401=, =403=, =406=, =413=, =415=, =422=, =428=, =429=, =500= and
-=503=. A fragment's operation does not declare these statuses. The composer
+=400=, =401=, =403=, =406=, =413=, =415=, =422=, =428=, =429=, =431=, =500= and
+=503= (the =431= amended 2027-01-01, MD-LIF-133). A fragment's operation does not
+declare these statuses. The composer
 adds to each fragment operation a reference to the base component for each
 status that the operation's route manifest calls for, by a fixed rule, and
 rejects a fragment operation that declares one of them. The =403= and =422=

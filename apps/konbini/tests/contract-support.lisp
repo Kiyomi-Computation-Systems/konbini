@@ -157,6 +157,32 @@ read is unjudged."
                             '()
                             (list (list :request-not-invalid "" operation-id))))))))))
 
+;;; The bound on the head
+
+(defun ct-pointer-route (pointer)
+  "The method, a keyword, and the path template of the operation at POINTER, such as
+\"/paths/~1api~1v1~1x/get\"."
+  (destructuring-bind (root paths path method) (uiop:split-string pointer :separator "/")
+    (declare (ignore root paths))
+    (values (alexandria:make-keyword (string-upcase method))
+            (serapeum:string-replace-all "~1" path "/"))))
+
+(defun ct-large-header ()
+  "A header that alone puts a request's head over its bound of 16384 octets."
+  (cons "X-Pad" (make-string 16384 :initial-element #\a)))
+
+(defun ct-large-heads! (recorder port &optional pointers)
+  "The 431 of each operation of RECORDER's document, or of those at POINTERS alone: one
+request with a header of 16384 octets, without a credential, a body or anything else that
+the operation asks for, since the head is judged before all of them."
+  (dolist (entry (ksl-pointers-of (ct-recorder-document recorder)))
+    (destructuring-bind (id . pointer) entry
+      (when (or (endp pointers) (member pointer pointers :test #'string=))
+        (multiple-value-bind (method template) (ct-pointer-route pointer)
+          ;; a parameter's place is taken by its name, which is a segment like another
+          (ct-check! recorder port method (remove-if (lambda (c) (find c "{}")) template) 431 id
+                     :headers (list (ct-large-header))))))))
+
 ;;; The listener with one addition
 
 (alexandria:define-constant +ct-server-status-header+ "x-ct-server-status"

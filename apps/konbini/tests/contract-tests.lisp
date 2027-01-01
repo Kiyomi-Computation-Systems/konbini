@@ -191,6 +191,7 @@ document gives as its example."
         (lambda (application port)
           (setf recorder (make-ct-recorder :document (ct-document port)))
           (ct-operational! recorder port)
+          (ct-large-heads! recorder port)
           (ct-before-handler! recorder port)
           (ct-successes! recorder port)
           (ct-routing! recorder port)

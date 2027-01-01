@@ -659,7 +659,7 @@ can sign in; Ren has a session and a token, and Aki waits for a deletion."
               "accounts.deleteSubjectSession"))))
 
 (define-test every-documented-answer-of-the-administration-of-accounts-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 72 entries. WATCHED: IF-MATCH? not asked; an absent account
+  ;; ADR 0008, "coverage gate": 78 entries. WATCHED: IF-MATCH? not asked; an absent account
   ;; answered with a page
   (let ((recorder nil)
         (operations (ksd-operations))
@@ -677,7 +677,8 @@ can sign in; Ren has a session and a token, and Aki waits for a deletion."
            (tagged (headers) (cons (cons "If-Match" "\"stale\"") headers)))
       (call (lambda (application port path)
               (setf recorder (make-ct-recorder :document (ct-document port)))
-              (is = 72 (length (ks-ledger-findings recorder pointers)))
+              (is = 78 (length (ks-ledger-findings recorder pointers)))
+              (ct-large-heads! recorder port pointers)
               (ksd-answers! recorder application port path))
             '())
       ;; the one connection of the pool is taken for the 503

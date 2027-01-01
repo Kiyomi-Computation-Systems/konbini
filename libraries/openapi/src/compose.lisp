@@ -15,12 +15,14 @@
       ("422" "ValidationErrorResponse" :always)
       ("428" "PreconditionRequiredResponse" :validator)
       ("429" "RateLimitedResponse" :authenticated-or-budgeted)
+      ("431" "RequestHeaderFieldsTooLargeResponse" :always)
       ("500" "InternalErrorResponse" :always)
       ("503" "ServiceUnavailableResponse" :always))
   :test #'equal
   :documentation "The responses the request path can answer before a handler
 runs, which COMPOSE adds to an operation and a fragment may not write (the
-owner's decision 20, 2026-12-27, amended by decision 13 of Phase 3): lists (STATUS COMPONENT WHEN). COMPONENT is
+owner's decision 20, 2026-12-27, amended by decision 13 of Phase 3 and, for the 431, by
+the owner on 2027-01-01): lists (STATUS COMPONENT WHEN). COMPONENT is
 the key of a response component of the base. WHEN is the fact of the
 operation's manifest that calls for it:
 

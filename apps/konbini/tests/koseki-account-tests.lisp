@@ -607,7 +607,7 @@ transactions begin only when both requests have come so far."
                  "no 429 of ~A" id)))))))
 
 (define-test every-documented-answer-on-accounts-is-given-and-no-other
-  ;; ADR 0008, "coverage gate": 61 pairs of a status and a media type, and the code last_admin.
+  ;; ADR 0008, "coverage gate": 66 pairs of a status and a media type, and the code last_admin.
   ;; WATCHED: a status left out here
   (let ((recorder nil)
         (pointers (ksl-owned-pointers
@@ -616,7 +616,8 @@ transactions begin only when both requests have come so far."
      (lambda (application port events path)
        (declare (ignore application events))
        (setf recorder (make-ct-recorder :document (ct-document port)))
-       (is = 62 (length (ks-ledger-findings recorder pointers)))
+       (is = 67 (length (ks-ledger-findings recorder pointers)))
+       (ct-large-heads! recorder port pointers)
        (ksa-administrator! path +ks-subject+ "hana")
        (ksi-add-account! path +ksi-ren+ "ren")
        (ksa-refusals! recorder port)

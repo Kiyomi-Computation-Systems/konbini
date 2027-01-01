@@ -24,7 +24,7 @@
   (flet ((own (id)
            (sort (remove-if (lambda (status)
                               (member status '("400" "403" "406" "413" "415" "422" "428" "429"
-                                               "500" "503")
+                                               "431" "500" "503")
                                       :test #'string=))
                             (documented-statuses id))
                  #'string<)))

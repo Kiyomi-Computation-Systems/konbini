@@ -453,6 +453,12 @@ withholds that address, =Forwarded=, =X-Forwarded-*= and =X-Real-IP= from its
 services' handlers. Any other header that a proxy adds, such as
 =CF-Connecting-IP=, reaches them.
 
+The request line and all headers of a request together may be at most 16 KiB
+(16384 octets), whatever the proxy allows. Konbini stops reading there and answers
+=431= with the code =request_header_fields_too_large=; the limit is fixed and has
+no variable. The limit of a request's body is
+=KONBINI_APPLICATION_REQUEST_MAX_BODY_BYTES=.
+
 Use =/health/ready= for a readiness probe and =/health= for liveness.
 
 ** Memory limit

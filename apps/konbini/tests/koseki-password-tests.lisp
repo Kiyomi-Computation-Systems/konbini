@@ -307,6 +307,7 @@
      (lambda (application port events path hasher)
        (declare (ignore events path hasher))
        (setf recorder (make-ct-recorder :document (ct-document port)))
+       (ct-large-heads! recorder port pointers)
        (let ((headers (append (ct-post-headers) (ks-session-headers port "hana")))
              (service (spine-service application "koseki")))
          (flet ((check! (status body &optional (headers headers))
@@ -337,7 +338,7 @@
      *kso-pairs*)
     (kso-insecure! recorder operations)
     ;; an empty ledger lacks every pair
-    (is = 11 (length (ks-ledger-findings
+    (is = 12 (length (ks-ledger-findings
                       (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
     (is equal '() (ks-ledger-findings recorder pointers))
     (is equal '() (ct-recorder-leaks recorder))))

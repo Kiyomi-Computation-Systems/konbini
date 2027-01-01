@@ -435,6 +435,21 @@ chunked
 printf 'FFFFFFFF\r\n%2000s' '' >>"$dir/r"
 send "$dir/r" 8
 check "chunked: a chunk of 4 GiB is not allocated: 413" problem 413 payload_too_large
+# The head is bounded too, at 16384 octets (ADR 0003, "Request limits").
+# padded_head N: a whole request for /health in $dir/r, its head N octets long.
+padded_head() {
+  request "$dir/r" 'GET /health HTTP/1.1' 'Host: h' 'X-Pad: '
+  request "$dir/r" 'GET /health HTTP/1.1' 'Host: h' \
+    "X-Pad: $(printf "%$(($1 - $(wc -c <"$dir/r")))s" '' | tr ' ' a)"
+}
+padded_head 16384
+send "$dir/r"
+check "head: 16384 octets are served" [ "$code" = 200 ]
+padded_head 16385
+check "head: the next case is one octet over" [ "$(wc -c <"$dir/r")" = 16385 ]
+send "$dir/r"
+check "head: 16385 octets are 431" problem 431 request_header_fields_too_large
+check "head: with a request identifier" [ "$(random_of | wc -c)" = 23 ]
 get /health
 check "chunked: the process still answers" [ "$code" = 200 ]
 kill -TERM "$pid"

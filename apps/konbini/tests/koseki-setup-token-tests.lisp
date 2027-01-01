@@ -483,6 +483,7 @@ until all have arrived there."
      (lambda (application port events path hasher)
        (declare (ignore events hasher))
        (setf recorder (make-ct-recorder :document (ct-document port)))
+       (ct-large-heads! recorder port pointers)
        (kss-execute! path "INSERT INTO account_permissions VALUES (?, 'admin')" +ks-subject+)
        (ksi-add-account! path +ksi-ren+ "ren")
        (let ((admin (ks-session-headers port "hana"))
@@ -519,7 +520,7 @@ until all have arrived there."
      (cons '("koseki.auth.max-failures-per-client" . "10") *kso-pairs*))
     (kso-insecure! recorder operations)
     ;; an empty ledger lacks every pair
-    (is = 24 (length (ks-ledger-findings
+    (is = 26 (length (ks-ledger-findings
                       (make-ct-recorder :document (ct-recorder-document recorder)) pointers)))
     (is equal '() (ks-ledger-findings recorder pointers))
     (is equal '() (ct-recorder-leaks recorder))))
