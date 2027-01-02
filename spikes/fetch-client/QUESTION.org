@@ -6,12 +6,22 @@ Asked by the owner on 2027-01-01, ahead of the Phase 4 plan. Not one of the
 six spikes of =.plans/spike-plan.org=; its rules hold (=spikes/README.org=).
 Slice B of Phase 4 is planned in detail only after =RESULT.org= exists.
 
+*Corrected on 2027-01-01, by the owner.* This file said the owner had chosen
+libcurl first, with Drakma as a comparison on a few cases and Dexador not
+tested again. That was not the owner's decision. What the owner asked for is
+a test of libcurl, Dexador and Drakma to see which is the most suitable; no
+client is chosen. The question and the sentences below are corrected to
+that. The first run of the spike followed the earlier text: libcurl on all
+fourteen cases, Drakma on three, Dexador on none. The comparison on all
+three is run after this correction.
+
 * Question
 
-Can libcurl, called through CFFI, perform one outbound request for
-=konbini.lib.fetch= so that every safety rule of ADR 0018 is enforced by
-the transport itself, on =linux/amd64= and =linux/arm64=? If it cannot, can
-Drakma?
+Which of libcurl (called through CFFI), Dexador and Drakma is the most
+suitable client for =konbini.lib.fetch=: with which of them can one outbound
+request be performed so that every safety rule of ADR 0018 is enforced by
+the transport itself, on =linux/amd64= and =linux/arm64=, and at what cost
+in each?
 
 * Plan text this depends on
 
@@ -46,9 +56,8 @@ evidence only):
 4. The size limit was applied after the whole body had been read and
    decoded.
 
-Dexador is not tested again. The owner's decisions of 2027-01-01: libcurl
-first; Drakma on cases 1 and 2 only, as a comparison; a native library in
-the image is acceptable.
+All three clients are run on every case. The four faults above are checked
+against the current Dexador. No client is chosen before the result.
 
 * What is built
 
@@ -84,9 +93,9 @@ output as it runs (the pattern of =spikes/platform-facts/run.lisp=).
 | 13 | Two worker threads, 1,000 requests each | No descriptor, handle or foreign memory left afterwards; state what is per thread and what is global (=curl_global_init=) |
 | 14 | Version report | The library's version string names curl's version and the TLS library's, so =make doctor= can hold both to a pin |
 
-Drakma is run on cases 1, 2 and 3 only. Restore it for the spike without
-changing =ocicl.csv=, and delete it afterwards: the owner named this test,
-and Drakma is not an agreed library.
+Drakma and Dexador are restored for the spike without changing
+=ocicl.csv=, and deleted afterwards: the owner named this test, and neither
+is an agreed library.
 
 * What is recorded, not decided
 
@@ -111,9 +120,9 @@ and Drakma is not an agreed library.
 * Done when
 
 =RESULT.org= gives, for each case and each architecture, pass or fail with
-the probe's output, and answers the question with one of: libcurl meets
-every case; libcurl fails the named cases and Drakma meets cases 1 to 3;
-neither does. arm64 evidence comes from CI (a hand-started workflow that
+the probe's output, and for each client, and sets the three side by side: what each meets by its
+own mechanisms, what it meets only with work around it, and what it cannot
+meet. The choice is the owner's. arm64 evidence comes from CI (a hand-started workflow that
 uploads =out/=, deleted in the same pull request once it has run).
 
 A result that contradicts an accepted record stops that item and is
