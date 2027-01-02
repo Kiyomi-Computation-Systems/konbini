@@ -2,8 +2,8 @@
 # it observed. There is no arm64 development host, so this is where the
 # spike's arm64 evidence comes from.
 #
-# It runs on Ubuntu, not in the Guix container: libcurl here is Ubuntu's,
-# built on OpenSSL, where the container's is built on GnuTLS. Drakma is not
+# It runs on Ubuntu, not in the Guix container, with curl 8.20.0 built here on
+# Ubuntu's OpenSSL, where the container's is built on GnuTLS. Drakma is not
 # restored, so its three probes say "not run".
 #
 # It starts when the branch named below is pushed, and by nothing else. It is
@@ -58,7 +58,23 @@ jobs:
           echo "$GITHUB_WORKSPACE/.guix-env/bin" >> "$GITHUB_PATH"
 
       - name: Install the native libraries the probes open
-        run: sudo apt-get install -y -qq --no-install-recommends libcurl4t64 openssl gzip zstd
+        run: sudo apt-get install -y -qq --no-install-recommends openssl gzip zstd libssl-dev zlib1g-dev
+
+      # Ubuntu's libcurl is 8.5.0; the container's is 8.20.0. This builds the
+      # container's release on Ubuntu's OpenSSL, so that a difference can be
+      # laid to the release or to the TLS library.
+      - name: Build curl 8.20.0 on OpenSSL
+        run: |
+          mkdir -p .ci/curl-src && cd .ci/curl-src
+          curl -fsSL -o curl.tar.xz https://curl.se/download/curl-8.20.0.tar.xz
+          sha256sum curl.tar.xz
+          tar -xf curl.tar.xz --strip-components=1
+          ./configure --quiet --prefix="$GITHUB_WORKSPACE/.ci/curl" \
+            --with-openssl --with-zlib --without-libpsl --without-brotli \
+            --without-zstd --without-nghttp2 --without-libidn2 \
+            --disable-ldap --disable-ldaps --disable-static --disable-manual
+          make -s -j4 && make -s install
+          echo "LD_LIBRARY_PATH=$GITHUB_WORKSPACE/.ci/curl/lib" >> "$GITHUB_ENV"
 
       - name: Build the pinned ocicl
         run: make ocicl
