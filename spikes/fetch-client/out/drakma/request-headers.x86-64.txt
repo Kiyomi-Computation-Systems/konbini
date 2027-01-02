@@ -1,0 +1,56 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/request-headers.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== a conditional request, answered 304 with the Content-Length of the page
+   answer, status: 304
+   headers: (("etag" . "\"v1\"") ("content-length" . "5000"))
+   body octets: 0
+   connected to: ("127.0.0.1" 36625)
+   used a proxy: NIL
+   the request: ("REQUEST 1 GET /feed HTTP/1.1" "HEADER 1 Host: site.test"
+                 "HEADER 1 Accept: */*" "HEADER 1 Connection: close"
+                 "HEADER 1 Accept-Encoding: gzip, deflate"
+                 "HEADER 1 If-None-Match: \"v1\""
+                 "HEADER 1 If-Modified-Since: Fri, 01 Jan 2027 00:00:00 GMT"
+                 "HEADER 1 User-Agent: spike" "HEADER 1 X-Empty: ")
+
+== a 304 followed by a body it must not have
+   answer, status: 304
+   headers: (("content-length" . "5"))
+   body octets: 0
+   connected to: ("127.0.0.1" 39557)
+   used a proxy: NIL
+
+== fields the hop refuses
+   host: x: "the request header \"host\" is the hop's own"
+   content-length: x: "the request header \"content-length\" is the hop's own"
+   transfer-encoding: x: "the request header \"transfer-encoding\" is the hop's own"
+   connection: x: "the request header \"connection\" is the hop's own"
+   accept-encoding: x: "the request header \"accept-encoding\" is the hop's own"
+   te: x: "the request header \"te\" is the hop's own"
+   trailer: x: "the request header \"trailer\" is the hop's own"
+   upgrade: x: "the request header \"upgrade\" is the hop's own"
+   expect: x: "the request header \"expect\" is the hop's own"
+   keep-alive: x: "the request header \"keep-alive\" is the hop's own"
+   proxy-connection: x: "the request header \"proxy-connection\" is the hop's own"
+   HOST: evil.test: "the request header \"HOST\" is the hop's own"
+   X: a<13><10>X-Injected: 1: "the request header \"X\" has a value with a control character, or one past Latin-1"
+   X: a<10>X-Injected: 1: "the request header \"X\" has a value with a control character, or one past Latin-1"
+   X: a<13>b: "the request header \"X\" has a value with a control character, or one past Latin-1"
+   X: a<0>b: "the request header \"X\" has a value with a control character, or one past Latin-1"
+   X: a<955>: "the request header \"X\" has a value with a control character, or one past Latin-1"
+   X<13><10>Y: a: "the request header \"X<13><10>Y\" has a name that is not a token"
+   X<0>: a: "the request header \"X<0>\" has a name that is not a token"
+   Host: evil.test: a: "the request header \"Host: evil.test\" has a name that is not a token"
+   Host : evil.test: "the request header \"Host \" has a name that is not a token"
+   X;: : "the request header \"X;\" has a name that is not a token"
+   : a: "the request header \"\" has a name that is not a token"
+   connections the server accepted: 0
+
+== an octet past ASCII, which an entity tag may hold
+   refused: :NOT-REFUSED
+   as received, character codes: (34 233 34)
+
+== conclusion
+   request headers: "pass: a conditional request gets its 304 without a body, and every field listed is refused before anything is sent"
+[exit status 0]

@@ -8,6 +8,9 @@
 ;;;; These are observations. Only if the running process trusted the wrong authority,
 ;;;; or wrote TLS keys, is there a verdict, a failure of case 2.
 ;;;;
+;;;; For a client in Lisp the library is OpenSSL's, and what it says of curl's
+;;;; initialization means nothing.
+;;;;
 ;;;; SPIKE_BREAK=keep-ready saves the core without forgetting that curl was
 ;;;; initialized: that failure must then be there.
 
@@ -103,5 +106,5 @@
                               (equal '(:answer 200) (third endings))
                               (null (getf result :variables-set-after))
                               (not keys?))
-                         "pass: libcurl opened and initialized again, the variables removed, the hops as they should be"
+                         "pass: the library opened again and initialized, the variables removed, the hops as they should be"
                          "fail"))))))))

@@ -1,0 +1,96 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/lisp-alone.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== what it is
+   client: :DRAKMA
+   from: ("drakma-2.0.10" "puri-20260406-4bbab89" "chipz-20261226-4e2d5f7")
+
+== case 1: the address
+   a name no resolver knows, the address given apart, limit 2 s: (:ANSWER 200
+                                                                  :OCTETS 0
+                                                                  :SECONDS 0.04
+                                                                  :PEAK-GREW-KIB
+                                                                  25476)
+   connections at the address: 1
+
+== case 2: the certificate
+   a certificate for the name: (:ANSWER 200 :OCTETS 5591 :SECONDS 0.02
+                                :PEAK-GREW-KIB 12196)
+   a certificate for another name: (:TRANSFER-FAILURE
+                                    "unable-to-match-common-name: Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
+                                    :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 76)
+
+== case 3: silent after the handshake, its own limit 2 s
+   silent TLS peer: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB 276)
+
+== case 2 again: a certificate that nobody trusted signed
+   the right name, another authority: (:TRANSFER-FAILURE
+                                       "ssl-error-verify: SSL verify error: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+                                       :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 44)
+
+== case 4: silent or dripping, its own limit 2 s
+   silent after accept: (:TRANSFER-FAILURE
+                         "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47766, peer: 127.0.0.1:37053\" {1200D00703}>."
+                         :OCTETS 0 :SECONDS 2.0 :PEAK-GREW-KIB 112)
+   a head that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
+                                           :PEAK-GREW-KIB 48)
+   a body that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
+                                           :PEAK-GREW-KIB 52)
+
+== case 5: a body ended by close
+   200,000 octets: (:ANSWER 200 :OCTETS 200000 :SECONDS 0.01 :PEAK-GREW-KIB 464)
+
+== case 6: a bomb of 1 GiB in gzip, read in pieces of 16 KiB to 1 MiB
+   Content-Encoding: gzip: (:TOO-LARGE NIL :OCTETS 1064960 :SECONDS 0.02
+                            :PEAK-GREW-KIB 5076)
+   a coding not asked for: (:ANSWER 200 :OCTETS 2 :SECONDS 0.01 :PEAK-GREW-KIB
+                            1796)
+
+== case 7: past the limit, read in the same pieces
+   64 MiB with a Content-Length: (:TOO-LARGE NIL :OCTETS 1064960 :SECONDS 0.01
+                                  :PEAK-GREW-KIB 1096)
+   Content-Length 10, connection kept open: (:TRANSFER-FAILURE
+                                             "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47732, peer: 127.0.0.1:38269\" {1200D10703}>."
+                                             :OCTETS 0 :SECONDS 2.01
+                                             :PEAK-GREW-KIB 52)
+   Content-Length 1000, ten sent: (:ANSWER 200 :OCTETS 10 :SECONDS 0.01
+                                   :PEAK-GREW-KIB 52)
+   a chunk that says 400 MB: (:TRANSFER-FAILURE
+                              "input-chunking-unexpected-end-of-file: Condition CHUNGA:INPUT-CHUNKING-UNEXPECTED-END-OF-FILE was signalled."
+                              :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 376)
+   a head without end, 64 MB: (:TRANSFER-FAILURE
+                               "end-of-file: end of file on #<FLEXI-STREAMS:FLEXI-IO-STREAM {1200D1C863}>"
+                               :OCTETS 0 :SECONDS 9.4 :PEAK-GREW-KIB 250084)
+
+== case 8: a redirect
+   302 to a name: (:ANSWER 302 :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 52)
+
+== case 9: schemes
+   file: (:TRANSFER-FAILURE
+          "parameter-error: Don't know how to handle scheme :FILE." :OCTETS 0
+          :SECONDS 0.0 :PEAK-GREW-KIB 12)
+   ftp: (:TRANSFER-FAILURE
+         "parameter-error: Don't know how to handle scheme :FTP." :OCTETS 0
+         :SECONDS 0.0 :PEAK-GREW-KIB 20)
+   gopher: (:TRANSFER-FAILURE
+            "parameter-error: Don't know how to handle scheme :GOPHER." :OCTETS
+            0 :SECONDS 0.0 :PEAK-GREW-KIB 20)
+   dict: (:TRANSFER-FAILURE
+          "parameter-error: Don't know how to handle scheme :DICT." :OCTETS 0
+          :SECONDS 0.0 :PEAK-GREW-KIB 20)
+   connections: 0
+
+== userinfo
+   user:word@: (:TRANSFER-FAILURE
+                "uri-parse-error: Parse error:illegal URI: \"http://user:word@127.0.0.1:40619/\" [12]"
+                :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 24)
+   what was sent: NIL
+
+== interim responses
+   103, then 200: (:ANSWER 103 :OCTETS 40 :SECONDS 0.01 :PEAK-GREW-KIB 60)
+
+== header fields
+   as the client gives them: (("x-nobody-knows" . "1")
+                              ("set-cookie" . "a=1,b=2")
+                              ("content-length" . "0"))
+[exit status 0]

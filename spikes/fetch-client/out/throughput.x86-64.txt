@@ -1,0 +1,41 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/throughput.lisp
+
+== a body of 64 MiB with a Content-Length, three times
+   plain: (:SECONDS 0.072 :PROCESSOR 0.062 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.073 :PROCESSOR 0.067 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.082 :PROCESSOR 0.079 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   TLS: (:SECONDS 0.074 :PROCESSOR 0.073 :CONSED-MIB 129 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.074 :PROCESSOR 0.073 :CONSED-MIB 129 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.074 :PROCESSOR 0.073 :CONSED-MIB 129 :RESULT (200 67108864))
+
+== the same over TLS, ended otherwise
+   TLS, chunks of 64 KiB: (:SECONDS 0.075 :PROCESSOR 0.074 :CONSED-MIB 129
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.074 :PROCESSOR 0.073 :CONSED-MIB 129
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.075 :PROCESSOR 0.074 :CONSED-MIB 129
+                           :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.073 :PROCESSOR 0.072 :CONSED-MIB 129
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.075 :PROCESSOR 0.074 :CONSED-MIB 129
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.075 :PROCESSOR 0.074 :CONSED-MIB 129
+                             :RESULT (200 67108864))
+
+== the same in gzip, which the octets make no smaller
+   TLS, gzip, a Content-Length: (:SECONDS 0.096 :PROCESSOR 0.095 :CONSED-MIB
+                                 129 :RESULT (200 67108864))
+   TLS, gzip, a Content-Length: (:SECONDS 0.095 :PROCESSOR 0.094 :CONSED-MIB
+                                 129 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 0.097 :PROCESSOR 0.096 :CONSED-MIB
+                                   129 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 0.097 :PROCESSOR 0.096 :CONSED-MIB
+                                   129 :RESULT (200 67108864))
+
+== small requests, one connection each
+   200 of them, plain: (:SECONDS 0.091 :PROCESSOR 0.046 :CONSED-MIB 1 :RESULT
+                        200)
+[exit status 0]

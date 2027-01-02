@@ -46,9 +46,10 @@ options are set."
   (set-option! handle :redirect-protocols "all"))
 
 (defun do-hop (url address port)
-  (if (string= *break* "open-protocols")
-      (tweaked-hop url address port #'open-protocols! :deadline 3)
-      (fetch-one-hop url address port :deadline 3)))
+  (cond ((string/= *break* "open-protocols") (fetch-one-hop url address port :deadline 3))
+        ((curl?) (tweaked-hop url address port #'open-protocols! :deadline 3))
+        (t (let ((*spoiled* '(:open-schemes)))
+             (fetch-one-hop url address port :deadline 3)))))
 
 ;;; Was the file opened?
 
@@ -102,7 +103,7 @@ happened."
   (multiple-value-bind (outcome connections touched) (try-url url recorder watch)
     (and (failure-p outcome)
          (eq :refused-scheme (failure-kind outcome))
-         (eql 1 (failure-code outcome))
+         (eql (if (curl?) 1 nil) (failure-code outcome))
          (zerop (failure-octets outcome))
          (zerop connections)
          (not touched))))
@@ -151,13 +152,23 @@ happened."
                                               :deadline 2)))
                    (observe label (append (summary followed)
                                           (list :file-opened (touched? watch)))))))
-          (observe-followed "  following forced on, both restrictions kept")
-          (observe-followed "  following forced on, PROTOCOLS kept, REDIR_PROTOCOLS opened"
-                            :redirect-protocols)
-          (observe-followed "  following forced on, PROTOCOLS opened, REDIR_PROTOCOLS kept"
-                            :protocols)
-          (observe-followed "  following forced on, both opened"
-                            :protocols :redirect-protocols))
+          (when (curl?)
+            (observe-followed "  following forced on, both restrictions kept")
+            (observe-followed "  following forced on, PROTOCOLS kept, REDIR_PROTOCOLS opened"
+                              :redirect-protocols)
+            (observe-followed "  following forced on, PROTOCOLS opened, REDIR_PROTOCOLS kept"
+                              :protocols)
+            (observe-followed "  following forced on, both opened"
+                              :protocols :redirect-protocols)))
+        (unless (curl?)
+          (observe "  following forced on, the client alone"
+                   (let ((*spoiled* '(:follow)))
+                     (append (summary (funcall 'client-alone
+                                               (format nil "http://~A:~D/start"
+                                                       (server-address first-server)
+                                                       (server-port first-server))
+                                               :limit 1000 :deadline 2))
+                             (list :file-opened (touched? watch))))))
         (and (answer-p outcome)
              (= 302 (answer-status outcome))
              (equal location (answer-header outcome "location"))
@@ -171,9 +182,10 @@ happened."
   "Those of NAMES for which PREDICATE is false. PREDICATE is called on every one."
   (remove nil (mapcar (lambda (name) (if (funcall predicate name) nil name)) names)))
 
-(section "what this libcurl can speak")
+(section "what this client can speak")
 (observe "SPIKE_BREAK" *break*)
-(observe "protocols built in" (getf (curl-version-info) :protocols))
+(when (curl?)
+  (observe "protocols built in" (getf (curl-version-info) :protocols)))
 
 (defparameter *path*
   (namestring (write-octets-file! "canary.txt" *canary*)))
@@ -269,5 +281,5 @@ happened."
                    (if (and *watch-works?* (null bad)) :pass :fail)
                    (if bad
                        (format nil "not refused, or connected, or read: ~{~A~^, ~}" bad)
-                       (format nil "file, ftp, gopher, dict refused by curl (code 1), no connection, file never opened (watch control ~:[did not fire~;fired~]); as a Location, not followed"
-                               *watch-works?*))))))))
+                       (format nil "file, ftp, gopher, dict refused by ~:[the adapter~;curl (code 1)~], no connection, file never opened (watch control ~:[did not fire~;fired~]); as a Location, not followed"
+                               (curl?) *watch-works?*))))))))

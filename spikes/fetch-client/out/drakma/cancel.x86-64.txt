@@ -1,0 +1,179 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/cancel.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+
+== a dripping body, the multi way
+   runs: 20
+   milliseconds from CANCEL! to return, in run order: (38.9d0 45.9d0 44.2d0
+                                                       42.2d0 39.2d0 37.5d0
+                                                       34.5d0 31.6d0 30.3d0
+                                                       26.8d0 25.5d0 22.7d0
+                                                       20.1d0 17.8d0 15.1d0
+                                                       12.5d0 10.3d0 8.3d0
+                                                       5.7d0 3.1d0)
+   milliseconds: min, median, max: (3.1d0 26.1d0 45.9d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11
+                                     11)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((8 2) (8 2))
+   runs whose descriptors and threads came back: 20
+   runs that cleaned up the handles they made: 20
+   connections the server accepted, and saw end: (20 20)
+
+== a stalled body, the multi way
+   runs: 20
+   milliseconds from CANCEL! to return, in run order: (49.3d0 46.2d0 44.1d0
+                                                       42.6d0 40.7d0 36.8d0
+                                                       35.4d0 32.9d0 31.3d0
+                                                       28.1d0 26.9d0 23.1d0
+                                                       21.8d0 19.7d0 17.4d0
+                                                       15.0d0 12.1d0 11.3d0
+                                                       7.5d0 4.1d0)
+   milliseconds: min, median, max: (4.1d0 27.5d0 49.3d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((8 2) (8 2))
+   runs whose descriptors and threads came back: 20
+   runs that cleaned up the handles they made: 20
+
+== a stalled body, just after curl's tick, the multi way
+   runs: 5
+   milliseconds from CANCEL! to return, in run order: (1.6d0 48.1d0 46.7d0
+                                                       44.6d0 41.9d0)
+   milliseconds: min, median, max: (1.6d0 44.6d0 48.1d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (3 3 3 3 3)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((8 2) (8 2))
+   runs whose descriptors and threads came back: 5
+   runs that cleaned up the handles they made: 5
+   connections the server accepted, and saw end: (26 26)
+
+== TCP unanswered, the multi way
+   runs: 10
+   milliseconds from CANCEL! to return, in run order: (0.2d0 45.5d0 41.3d0
+                                                       36.4d0 31.1d0 26.9d0
+                                                       22.1d0 17.8d0 13.6d0
+                                                       8.8d0)
+   milliseconds: min, median, max: (0.2d0 24.5d0 45.5d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
+   address curl reports, first run: NIL
+   descriptors and threads, first run, before and after: ((12 2) (12 2))
+   runs whose descriptors and threads came back: 10
+   runs that cleaned up the handles they made: 10
+   TCP unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
+                                                                   :CANCELLED
+                                                                   :SECONDS-AFTER-CANCEL
+                                                                   0.001312d0
+                                                                   :TIMES-THE-FLAG-WAS-READ
+                                                                   11
+                                                                   :THE-FIRST-MS
+                                                                   (0.6d0
+                                                                    50.7d0
+                                                                    100.7d0
+                                                                    150.7d0
+                                                                    200.9d0
+                                                                    251.2d0
+                                                                    301.5d0
+                                                                    351.5d0)
+                                                                   :LONGEST-GAP-MS
+                                                                   50.30000000000001d0)
+
+== TLS handshake unanswered, the multi way
+   runs: 10
+   milliseconds from CANCEL! to return, in run order: (0.2d0 46.2d0 41.1d0
+                                                       35.8d0 32.0d0 27.9d0
+                                                       23.1d0 18.4d0 11.3d0
+                                                       6.1d0)
+   milliseconds: min, median, max: (0.2d0 25.5d0 46.2d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((8 2) (8 2))
+   runs whose descriptors and threads came back: 10
+   runs that cleaned up the handles they made: 10
+
+== no answer to the request, the multi way
+   runs: 10
+   milliseconds from CANCEL! to return, in run order: (0.8d0 45.4d0 40.6d0
+                                                       35.4d0 30.4d0 25.6d0
+                                                       20.8d0 15.7d0 11.3d0
+                                                       5.9d0)
+   milliseconds: min, median, max: (0.8d0 23.2d0 45.4d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((8 2) (8 2))
+   runs whose descriptors and threads came back: 10
+   runs that cleaned up the handles they made: 10
+
+== a body at full speed, the multi way
+   runs: 10
+   milliseconds from CANCEL! to return, in run order: (0.1d0 0.1d0 0.1d0 0.1d0
+                                                       0.1d0 0.2d0 0.1d0 0.0d0
+                                                       0.1d0 0.1d0)
+   milliseconds: min, median, max: (0.0d0 0.1d0 0.2d0)
+   runs over one second: 0
+   outcomes: (:CANCELLED)
+   body octets delivered, each run: (4416512 5006582 8495104 11313168 15311872
+                                     17860608 34021888 39304192 43925504
+                                     66168144)
+   address curl reports, first run: "127.0.0.1"
+   descriptors and threads, first run, before and after: ((9 2) (9 2))
+   runs whose descriptors and threads came back: 10
+   runs that cleaned up the handles they made: 10
+   TLS handshake unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
+                                                                             :CANCELLED
+                                                                             :SECONDS-AFTER-CANCEL
+                                                                             6.12d-4
+                                                                             :TIMES-THE-FLAG-WAS-READ
+                                                                             11
+                                                                             :THE-FIRST-MS
+                                                                             (0.7d0
+                                                                              50.7d0
+                                                                              100.7d0
+                                                                              150.8d0
+                                                                              200.9d0
+                                                                              250.9d0
+                                                                              301.0d0
+                                                                              351.1d0)
+                                                                             :LONGEST-GAP-MS
+                                                                             50.10000000000002d0)
+   a stalled body, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
+                                                                   :CANCELLED
+                                                                   :SECONDS-AFTER-CANCEL
+                                                                   5.5d-4
+                                                                   :TIMES-THE-FLAG-WAS-READ
+                                                                   15
+                                                                   :THE-FIRST-MS
+                                                                   (0.5d0 0.8d0
+                                                                    0.8d0 0.8d0
+                                                                    1.8d0
+                                                                    50.5d0
+                                                                    100.6d0
+                                                                    150.7d0)
+                                                                   :LONGEST-GAP-MS
+                                                                   50.10000000000002d0)
+   processor time of 2 s of waiting, the multi way, ms: 14.8d0
+   easy and multi handles made and cleaned up in the whole probe: (103 103)
+
+== the worst time from CANCEL! to return, milliseconds
+   | phase | multi | easy |
+   | a dripping body | 45.9d0 | not run |
+   | TCP unanswered | 45.5d0 | not run |
+   | TLS handshake unanswered | 46.2d0 | not run |
+   | no answer to the request | 45.4d0 | not run |
+   | a stalled body | 49.3d0 | not run |
+   | a stalled body, just after curl's tick | 48.1d0 | not run |
+   | a body at full speed | 0.2d0 | not run |
+VERDICT 11 | pass | every phase cancelled within a second, all freed; dripping body, 20 runs: worst 0.046 s from CANCEL! to return; 20 of 20 freed descriptors, threads and both handles; worst of every phase, ms: a dripping body 45.9d0, TCP unanswered 45.5d0, TLS handshake unanswered 46.2d0, no answer to the request 45.4d0, a stalled body 49.3d0, a stalled body, just after curl's tick 48.1d0, a body at full speed 0.2d0
+[exit status 0]

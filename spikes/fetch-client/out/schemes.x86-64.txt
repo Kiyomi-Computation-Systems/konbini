@@ -1,6 +1,6 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/schemes.lisp
 
-== what this libcurl can speak
+== what this client can speak
    SPIKE_BREAK: ""
    protocols built in: ("dict" "file" "ftp" "ftps" "gopher" "gophers" "http"
                         "https" "imap" "imaps" "mqtt" "mqtts" "pop3" "pop3s"
@@ -11,66 +11,66 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == the four schemes as the URL
    "file://<scratch>/canary.txt": (:REFUSED-SCHEME
-                                                                                                                                   :CODE
-                                                                                                                                   1
-                                                                                                                                   :MESSAGE
-                                                                                                                                   "Protocol \"file\" disabled"
-                                                                                                                                   :CONNECTIONS
-                                                                                                                                   0
-                                                                                                                                   :FILE-OPENED
-                                                                                                                                   NIL)
-   "ftp://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+                                                                                                                                    :CODE
+                                                                                                                                    1
+                                                                                                                                    :MESSAGE
+                                                                                                                                    "Protocol \"file\" disabled"
+                                                                                                                                    :CONNECTIONS
+                                                                                                                                    0
+                                                                                                                                    :FILE-OPENED
+                                                                                                                                    NIL)
+   "ftp://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                "Protocol \"ftp\" disabled" :CONNECTIONS 0
                                :FILE-OPENED NIL)
-   "gopher://127.0.0.5:35491/1x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "gopher://127.0.0.5:39957/1x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                    "Protocol \"gopher\" disabled" :CONNECTIONS
                                    0 :FILE-OPENED NIL)
-   "dict://127.0.0.5:35491/d:word": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "dict://127.0.0.5:39957/d:word": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                      "Protocol \"dict\" disabled" :CONNECTIONS
                                      0 :FILE-OPENED NIL)
 
 == upper and mixed case
    "FILE://<scratch>/canary.txt": (:REFUSED-SCHEME
-                                                                                                                                   :CODE
-                                                                                                                                   1
-                                                                                                                                   :MESSAGE
-                                                                                                                                   "Protocol \"file\" disabled"
-                                                                                                                                   :CONNECTIONS
-                                                                                                                                   0
-                                                                                                                                   :FILE-OPENED
-                                                                                                                                   NIL)
+                                                                                                                                    :CODE
+                                                                                                                                    1
+                                                                                                                                    :MESSAGE
+                                                                                                                                    "Protocol \"file\" disabled"
+                                                                                                                                    :CONNECTIONS
+                                                                                                                                    0
+                                                                                                                                    :FILE-OPENED
+                                                                                                                                    NIL)
    "File:<scratch>/canary.txt": (:REFUSED-SCHEME
-                                                                                                                                 :CODE
-                                                                                                                                 1
-                                                                                                                                 :MESSAGE
-                                                                                                                                 "Protocol \"file\" disabled"
-                                                                                                                                 :CONNECTIONS
-                                                                                                                                 0
-                                                                                                                                 :FILE-OPENED
-                                                                                                                                 NIL)
-   "FTP://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+                                                                                                                                  :CODE
+                                                                                                                                  1
+                                                                                                                                  :MESSAGE
+                                                                                                                                  "Protocol \"file\" disabled"
+                                                                                                                                  :CONNECTIONS
+                                                                                                                                  0
+                                                                                                                                  :FILE-OPENED
+                                                                                                                                  NIL)
+   "FTP://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                "Protocol \"ftp\" disabled" :CONNECTIONS 0
                                :FILE-OPENED NIL)
-   "GOPHER://127.0.0.5:35491/1x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "GOPHER://127.0.0.5:39957/1x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                    "Protocol \"gopher\" disabled" :CONNECTIONS
                                    0 :FILE-OPENED NIL)
-   "DICT://127.0.0.5:35491/d:word": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "DICT://127.0.0.5:39957/d:word": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                      "Protocol \"dict\" disabled" :CONNECTIONS
                                      0 :FILE-OPENED NIL)
 
 == the four schemes as a Location
    Location "file://<scratch>/canary.txt": (:ANSWER
-                                                                                                                                            302
-                                                                                                                                            :BODY
-                                                                                                                                            ""
-                                                                                                                                            :LOCATION
-                                                                                                                                            "file://<scratch>/canary.txt"
-                                                                                                                                            :FIRST-SERVER-CONNECTIONS
-                                                                                                                                            1
-                                                                                                                                            :RECORDER-CONNECTIONS
-                                                                                                                                            0
-                                                                                                                                            :FILE-OPENED
-                                                                                                                                            NIL)
+                                                                                                                                             302
+                                                                                                                                             :BODY
+                                                                                                                                             ""
+                                                                                                                                             :LOCATION
+                                                                                                                                             "file://<scratch>/canary.txt"
+                                                                                                                                             :FIRST-SERVER-CONNECTIONS
+                                                                                                                                             1
+                                                                                                                                             :RECORDER-CONNECTIONS
+                                                                                                                                             0
+                                                                                                                                             :FILE-OPENED
+                                                                                                                                             NIL)
      following forced on, both restrictions kept: (:TRANSFER-FAILURE :CODE 1
                                                    :MESSAGE
                                                    "Protocol \"file\" disabled (in redirect)"
@@ -90,8 +90,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
      following forced on, both opened: (:ANSWER 302 :BODY
                                         "canary-9: the contents of a local file"
                                         :FILE-OPENED T)
-   Location "ftp://127.0.0.5:35491/x": (:ANSWER 302 :BODY "" :LOCATION
-                                        "ftp://127.0.0.5:35491/x"
+   Location "ftp://127.0.0.5:39957/x": (:ANSWER 302 :BODY "" :LOCATION
+                                        "ftp://127.0.0.5:39957/x"
                                         :FIRST-SERVER-CONNECTIONS 1
                                         :RECORDER-CONNECTIONS 0 :FILE-OPENED
                                         NIL)
@@ -112,10 +112,10 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                                                    :FILE-OPENED
                                                                    NIL)
      following forced on, both opened: (:DEADLINE :CODE 28 :MESSAGE
-                                        "Operation timed out after 2006 milliseconds with 0 bytes received"
+                                        "Operation timed out after 2004 milliseconds with 0 bytes received"
                                         :FILE-OPENED NIL)
-   Location "gopher://127.0.0.5:35491/1x": (:ANSWER 302 :BODY "" :LOCATION
-                                            "gopher://127.0.0.5:35491/1x"
+   Location "gopher://127.0.0.5:39957/1x": (:ANSWER 302 :BODY "" :LOCATION
+                                            "gopher://127.0.0.5:39957/1x"
                                             :FIRST-SERVER-CONNECTIONS 1
                                             :RECORDER-CONNECTIONS 0
                                             :FILE-OPENED NIL)
@@ -136,10 +136,10 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                                                    :FILE-OPENED
                                                                    NIL)
      following forced on, both opened: (:DEADLINE :CODE 28 :MESSAGE
-                                        "Operation timed out after 2007 milliseconds with 0 bytes received"
+                                        "Operation timed out after 2006 milliseconds with 0 bytes received"
                                         :FILE-OPENED NIL)
-   Location "dict://127.0.0.5:35491/d:word": (:ANSWER 302 :BODY "" :LOCATION
-                                              "dict://127.0.0.5:35491/d:word"
+   Location "dict://127.0.0.5:39957/d:word": (:ANSWER 302 :BODY "" :LOCATION
+                                              "dict://127.0.0.5:39957/d:word"
                                               :FIRST-SERVER-CONNECTIONS 1
                                               :RECORDER-CONNECTIONS 0
                                               :FILE-OPENED NIL)
@@ -160,85 +160,85 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                                                    :FILE-OPENED
                                                                    NIL)
      following forced on, both opened: (:DEADLINE :CODE 28 :MESSAGE
-                                        "Operation timed out after 2002 milliseconds with 0 bytes received"
+                                        "Operation timed out after 2006 milliseconds with 0 bytes received"
                                         :FILE-OPENED NIL)
 
 == observations: other schemes
-   "telnet://127.0.0.5:35491/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "telnet://127.0.0.5:39957/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                  "Protocol \"telnet\" disabled" :CONNECTIONS 0
                                  :FILE-OPENED NIL)
-   "ldap://127.0.0.5:35491/dc=x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "ldap://127.0.0.5:39957/dc=x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                    "Protocol \"ldap\" disabled" :CONNECTIONS 0
                                    :FILE-OPENED NIL)
-   "ldaps://127.0.0.5:35491/dc=x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "ldaps://127.0.0.5:39957/dc=x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                     "Protocol \"ldaps\" disabled" :CONNECTIONS
                                     0 :FILE-OPENED NIL)
-   "smb://127.0.0.5:35491/share/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "smb://127.0.0.5:39957/share/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                      "Protocol \"smb\" disabled" :CONNECTIONS 0
                                      :FILE-OPENED NIL)
-   "ws://127.0.0.5:35491/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "ws://127.0.0.5:39957/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                              "Protocol \"ws\" disabled" :CONNECTIONS 0
                              :FILE-OPENED NIL)
-   "wss://127.0.0.5:35491/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "wss://127.0.0.5:39957/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                               "Protocol \"wss\" disabled" :CONNECTIONS 0
                               :FILE-OPENED NIL)
-   "scp://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "scp://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                "Protocol \"scp\" disabled" :CONNECTIONS 0
                                :FILE-OPENED NIL)
-   "sftp://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "sftp://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                 "Protocol \"sftp\" disabled" :CONNECTIONS 0
                                 :FILE-OPENED NIL)
-   "ftps://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "ftps://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                 "Protocol \"ftps\" disabled" :CONNECTIONS 0
                                 :FILE-OPENED NIL)
-   "tftp://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "tftp://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                 "Protocol \"tftp\" disabled" :CONNECTIONS 0
                                 :FILE-OPENED NIL)
-   "smtp://127.0.0.5:35491/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "smtp://127.0.0.5:39957/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                "Protocol \"smtp\" disabled" :CONNECTIONS 0
                                :FILE-OPENED NIL)
-   "imap://127.0.0.5:35491/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "imap://127.0.0.5:39957/": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                "Protocol \"imap\" disabled" :CONNECTIONS 0
                                :FILE-OPENED NIL)
-   "mqtt://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "mqtt://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                 "Protocol \"mqtt\" disabled" :CONNECTIONS 0
                                 :FILE-OPENED NIL)
-   "rtsp://127.0.0.5:35491/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
+   "rtsp://127.0.0.5:39957/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
                                 "Protocol \"rtsp\" disabled" :CONNECTIONS 0
                                 :FILE-OPENED NIL)
    "file:<scratch>/canary.txt": (:REFUSED-SCHEME
-                                                                                                                                 :CODE
-                                                                                                                                 1
-                                                                                                                                 :MESSAGE
-                                                                                                                                 "Protocol \"file\" disabled"
-                                                                                                                                 :CONNECTIONS
-                                                                                                                                 0
-                                                                                                                                 :FILE-OPENED
-                                                                                                                                 NIL)
+                                                                                                                                  :CODE
+                                                                                                                                  1
+                                                                                                                                  :MESSAGE
+                                                                                                                                  "Protocol \"file\" disabled"
+                                                                                                                                  :CONNECTIONS
+                                                                                                                                  0
+                                                                                                                                  :FILE-OPENED
+                                                                                                                                  NIL)
    "file://127.0.0.5<scratch>/canary.txt": (:REFUSED-URL
-                                                                                                                                            :CODE
-                                                                                                                                            3
-                                                                                                                                            :MESSAGE
-                                                                                                                                            "URL rejected: Bad file:// URL"
-                                                                                                                                            :CONNECTIONS
-                                                                                                                                            0
-                                                                                                                                            :FILE-OPENED
-                                                                                                                                            NIL)
+                                                                                                                                             :CODE
+                                                                                                                                             3
+                                                                                                                                             :MESSAGE
+                                                                                                                                             "URL rejected: Bad file:// URL"
+                                                                                                                                             :CONNECTIONS
+                                                                                                                                             0
+                                                                                                                                             :FILE-OPENED
+                                                                                                                                             NIL)
    "<scratch>/canary.txt": (:REFUSED-URL
-                                                                                                                            :CODE
-                                                                                                                            3
-                                                                                                                            :MESSAGE
-                                                                                                                            "URL rejected: No host part in the URL"
-                                                                                                                            :CONNECTIONS
-                                                                                                                            0
-                                                                                                                            :FILE-OPENED
-                                                                                                                            NIL)
+                                                                                                                             :CODE
+                                                                                                                             3
+                                                                                                                             :MESSAGE
+                                                                                                                             "URL rejected: No host part in the URL"
+                                                                                                                             :CONNECTIONS
+                                                                                                                             0
+                                                                                                                             :FILE-OPENED
+                                                                                                                             NIL)
 
 == observations: URLs without a scheme
-   "127.0.0.5:35491/feed": (:TRANSFER-FAILURE :CODE 1 :MESSAGE
+   "127.0.0.5:39957/feed": (:TRANSFER-FAILURE :CODE 1 :MESSAGE
                             "Received HTTP/0.9 when not allowed" :CONNECTIONS 1
                             :FILE-OPENED NIL)
-   "//127.0.0.5:35491/feed": (:REFUSED-URL :CODE 3 :MESSAGE
+   "//127.0.0.5:39957/feed": (:REFUSED-URL :CODE 3 :MESSAGE
                               "URL rejected: No host part in the URL"
                               :CONNECTIONS 0 :FILE-OPENED NIL)
    "ftp.site.test/x": (:REFUSED-SCHEME :CODE 1 :MESSAGE
@@ -265,7 +265,7 @@ X-Injected: 1/a": (:REFUSED-URL :CODE 3 :MESSAGE
 X-Injected: 1": (:REFUSED-URL :CODE 3 :MESSAGE
                  "URL rejected: Malformed input to a URL function")
    "http://site.test/a%0d%0aX-Injected:%201": (:ANSWER 200 :BODY "")
-   the server's log: ("LISTEN 127.0.0.1:36787" "ACCEPT 1 from 127.0.0.1:44774"
+   the server's log: ("LISTEN 127.0.0.1:40317" "ACCEPT 1 from 127.0.0.1:41990"
                       "REQUEST 1 GET /a%0D%0AX-Injected:%201 HTTP/1.1"
                       "HEADER 1 Host: site.test" "HEADER 1 Accept: */*"
                       "HEADER 1 Accept-Encoding: gzip, deflate"

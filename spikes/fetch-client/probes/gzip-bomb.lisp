@@ -282,7 +282,8 @@ property list."
                 "Content-Encoding: gzip")
   (observe-half "half of the same in zlib's format, ended by close"
                 *whole-zlib* (floor (length *whole-zlib*) 2) "Content-Encoding: deflate")
-  (observe "what this shows" "curl reports no error for a compressed stream that stops early; only the framing (Content-Length, chunks) tells that something is missing"))
+  (when (curl?)
+    (observe "what this shows" "curl reports no error for a compressed stream that stops early; only the framing (Content-Length, chunks) tells that something is missing")))
 
 (let ((problems (append (mapcar (lambda (text) (format nil "early check on: ~A" text))
                                 (problems *early*))

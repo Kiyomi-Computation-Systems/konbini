@@ -9,7 +9,8 @@
 ;;;; SPIKE_BREAK breaks the probe on purpose:
 ;;;;   follow       turn CURLOPT_FOLLOWLOCATION on after the hop's own options
 ;;;;   follow-away  the same, with CONNECT_TO taken off and the first URL naming
-;;;;                its server, so that the second server is reached
+;;;;                its server, so that the second server is reached; for a client in
+;;;;                Lisp, that client alone with following on
 
 (in-package #:fetch-client)
 
@@ -39,7 +40,14 @@ options are set."
   (let ((url "http://site.test/start")
         (address (server-address server))
         (port (server-port server)))
-    (cond ((string= *break* "follow")
+    (cond ((and (not (curl?)) (string= *break* "follow"))
+           (let ((*spoiled* '(:follow)))
+             (fetch-one-hop url address port :deadline 5)))
+          ((and (not (curl?)) (string= *break* "follow-away"))
+           (let ((*spoiled* '(:follow)))
+             (funcall 'client-alone (format nil "http://~A:~D/start" address port)
+                      :limit 1048576 :deadline 5)))
+          ((string= *break* "follow")
            (tweaked-hop url address port
                         (lambda (handle) (set-option! handle :follow-location 1))))
           ((string= *break* "follow-away")

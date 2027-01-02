@@ -4,15 +4,15 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 == an endless chunk extension, a limit of 1000, early size check on
    failure: (:TOO-LARGE 42
              "more than 339680 octets on the wire for a body of at most 1000")
-   seconds: 0.009786d0
+   seconds: 0.01035d0
    the cap on the wire: 339680
    octets the hop counted: 449587
-   octets the server had written: 2752563
+   octets the server had written: 2818099
 
 == a gzip stream of empty blocks, a limit of 1000000, early size check on
    failure: (:TOO-LARGE 63
              "Exceeded the maximum allowed file size (1000000) with 1000000 bytes")
-   seconds: 0.060752d0
+   seconds: 0.031604d0
    the cap on the wire: 12327680
    octets the hop counted: 1015846
    octets the server had written: 1048613
@@ -20,22 +20,22 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 == an endless chunk extension, a limit of 1000, early size check off
    failure: (:TOO-LARGE 42
              "more than 339680 octets on the wire for a body of at most 1000")
-   seconds: 0.009204d0
+   seconds: 0.01027d0
    the cap on the wire: 339680
-   octets the hop counted: 340019
-   octets the server had written: 3014707
+   octets the hop counted: 512563
+   octets the server had written: 2752563
 
 == a gzip stream of empty blocks, a limit of 1000000, early size check off
    failure: (:TOO-LARGE 42
              "more than 12327680 octets on the wire for a body of at most 1000000")
-   seconds: 0.27611d0
+   seconds: 0.252533d0
    the cap on the wire: 12327680
    octets the hop counted: 12386168
    octets the server had written: 12451703
 
 == an honest body in chunks of one octet, a limit of 200000, early size check on
    answer, status and body octets: (200 200000)
-   seconds: 0.04366d0
+   seconds: 0.034763d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -43,7 +43,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == an honest body in chunks of one octet, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.043947d0
+   seconds: 0.031549d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -51,7 +51,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == an honest body, each octet deflated, flushed and chunked alone, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.060852d0
+   seconds: 0.036394d0
    the cap on the wire: 2727680
    octets the hop counted: 2400116
    octets the server had written: 2400116
@@ -61,16 +61,16 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check on
    failure: (:TOO-LARGE 63 "Maximum file size exceeded")
-   seconds: 0.008365d0
+   seconds: 0.008546d0
    the cap on the wire: 2727680
    octets the hop counted: 67
-   octets the server had written: 65603
+   octets the server had written: 200120
    octets on the wire for an octet of body: "0.00"
    came back whole, early size check on: NIL
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.01034d0
+   seconds: 0.009241d0
    the cap on the wire: 2727680
    octets the hop counted: 200120
    octets the server had written: 200120
@@ -78,11 +78,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    came back whole, early size check off: T
 
 == what the debug callback costs, a body of 1,000,000,000 octets
-   seconds with it, five times: (1.385651d0 1.305669d0 1.384391d0 1.401183d0
-                                 1.270105d0)
-   seconds without it, five times: (1.347463d0 1.284505d0 1.337613d0 1.282205d0
-                                    1.347371d0)
-   medians: (1.384391d0 1.337613d0)
+   seconds with it, five times: (0.924641d0 0.974497d0 0.9861d0 0.886122d0
+                                 0.875513d0)
+   seconds without it, five times: (0.845316d0 1.003494d0 0.903935d0 0.963895d0
+                                    1.056242d0)
+   medians: (0.924641d0 0.963895d0)
 
 == conclusion
 VERDICT 7 | pass | an endless chunk extension and a gzip stream of empty blocks stopped at the cap on the wire, both ways; honest bodies of the limit in the smallest pieces pass

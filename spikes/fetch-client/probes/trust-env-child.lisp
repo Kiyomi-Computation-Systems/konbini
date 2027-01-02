@@ -32,7 +32,7 @@
 
 (when (string= "names" *mode*)
   (load (merge-pathnames "probes/slots-common-child.lisp" *spike-directory*))
-  (dolist (library '("libcurl" "libgnutls" "libp11-kit" "libnettle" "libidn2" "libpsl"
+  (dolist (library '("libcurl" "libssl" "libcrypto" "libgnutls" "libp11-kit" "libnettle" "libidn2" "libpsl"
                      "libunistring" "libgssapi_krb5" "libkrb5" "libnghttp2" "libzstd"))
     (dolist (symbol '("getenv" "secure_getenv"))
       (hook-symbol! library symbol (cffi:callback recording-getenv)))))

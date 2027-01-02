@@ -1,0 +1,55 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/lisp-reconnect.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+
+== the client with a plain stream, not judged
+   closed at once: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1 :AT-B 1 :ASKED
+                    ("answers-b.test"))
+   closed after the request: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1 :AT-B 1
+                              :ASKED ("answers-b.test"))
+   closed in the head: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1 :AT-B 1
+                        :ASKED ("answers-b.test"))
+   a head with a bad status line: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                   :AT-B 1 :ASKED ("answers-b.test"))
+   a head with a bad version: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1 :AT-B
+                               1 :ASKED ("answers-b.test"))
+   a head with a bad field name: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                  :AT-B 1 :ASKED ("answers-b.test"))
+   a head with a control character: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                     :AT-B 0 :ASKED NIL)
+   a length too large to be one: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                  :AT-B 1 :ASKED ("answers-b.test"))
+
+== the hop
+   closed at once: (:ENDING
+                    (:TRANSFER-FAILURE
+                     "the connection ended before the head did")
+                    :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed after the request: (:ENDING
+                              (:TRANSFER-FAILURE
+                               "the connection ended before the head did")
+                              :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed in the head: (:ENDING
+                        (:TRANSFER-FAILURE
+                         "the connection ended before the head did")
+                        :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad status line: (:ENDING
+                                   (:TRANSFER-FAILURE
+                                    "the client gave up on the request or on the head of the response")
+                                   :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad version: (:ENDING
+                               (:TRANSFER-FAILURE
+                                "the client gave up on the request or on the head of the response")
+                               :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad field name: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                  :AT-B 0 :ASKED NIL)
+   a head with a control character: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                     :AT-B 0 :ASKED NIL)
+   a length too large to be one: (:ENDING
+                                  (:TRANSFER-FAILURE
+                                   "the client gave up on the request or on the head of the response")
+                                  :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+
+== conclusion
+VERDICT 1 | pass | 8 ways to spoil the head or the connection: no name looked up, no second connection; the client given a plain stream connected elsewhere after 7 of them
+[exit status 0]

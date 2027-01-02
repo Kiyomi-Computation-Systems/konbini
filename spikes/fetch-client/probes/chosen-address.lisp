@@ -14,13 +14,19 @@
 ;;;; The chosen address is an IPv4 one, for http and https, and the IPv6 one ::1,
 ;;;; written short and in full. A URL with a user name or a password is refused, and
 ;;;; nothing is sent. A hop whose connection is led astray inside the transport ends
-;;;; as :WRONG-ADDRESS before its request is sent.
+;;;; as :WRONG-ADDRESS before its request is sent, whether it is the address that is
+;;;; another or only the port.
+;;;;
+;;;; For a client in Lisp the same is asked of SB-BSD-SOCKETS:GET-HOST-BY-NAME, the one
+;;;; way usocket has to the system resolver, and the transfer that is not forced is the
+;;;; client alone, asked for the URL as its manual says.
 ;;;;
 ;;;; Breaks, each of which must turn the verdict to fail:
 ;;;;   SPIKE_BREAK=unforced       transfer without CURLOPT_CONNECT_TO
 ;;;;   SPIKE_BREAK=wrong-address  give the hop B in place of the checked A
 ;;;;   SPIKE_BREAK=no-compare     the hop does not compare the address connected to
 ;;;;                              with the chosen one
+;;;;   SPIKE_BREAK=no-port        it compares the address and not the port
 ;;;;   SPIKE_BREAK=userinfo       curl may take a user name from the URL
 ;;;;
 ;;;; Set it inside the container:
@@ -37,6 +43,8 @@
 ;;; The record of what libcurl asks the system resolver. The function runs on
 ;;; curl's resolver thread, so the list is global and locked.
 
+(defparameter *asked-label*
+  (if (curl?) "libcurl asked getaddrinfo for" "the system resolver was asked for"))
 (defvar *asked* '())
 (defvar *asked-lock* (sb-thread:make-mutex :name "asked"))
 (defvar *real-getaddrinfo* (cffi:foreign-symbol-pointer "getaddrinfo"))
@@ -66,16 +74,37 @@
   "The entries of ASKED that are names: a numeric address is no lookup."
   (remove-if #'numeric-address-family asked))
 
-(load (merge-pathnames "probes/slots-common-child.lisp" *spike-directory*))
+(defun record-lisp-resolver! ()
+  "The same record for a client in Lisp."
+  (sb-int:encapsulate 'sb-bsd-sockets:get-host-by-name 'record
+                      (lambda (function name &rest arguments)
+                        (sb-thread:with-mutex (*asked-lock*)
+                          (push (princ-to-string name) *asked*))
+                        (apply function (if (equalp name *b-name*) *b* name) arguments))))
+
+(when (curl?)
+  (load (merge-pathnames "probes/slots-common-child.lisp" *spike-directory*)))
 
 ;;; The two transfers
 
 (when (string= *break* "no-compare")
   (sb-int:encapsulate 'check-connection! 'break (constantly nil)))
+(when (string= *break* "no-port")
+  (sb-int:encapsulate 'check-connection! 'break
+                      (lambda (function hop address port)
+                        (declare (ignore port))
+                        (funcall function hop address (hop-port hop)))))
 (when (string= *break* "userinfo")
-  (setf *tweak* (lambda (handle) (set-option! handle :disallow-userinfo 0))))
+  (setf *tweak* (lambda (handle) (set-option! handle :disallow-userinfo 0))
+        *spoiled* '(:userinfo)))
 
 (defun unforced-fetch (url)
+  "The transfer with no address given: the client resolves the name."
+  (if (curl?)
+      (funcall 'unforced-curl-fetch url)
+      (funcall 'client-alone url :limit 65536 :deadline 5)))
+
+(defun unforced-curl-fetch (url)
   "The hop's own options, without CURLOPT_CONNECT_TO: curl resolves the name."
   (let ((handle (easy-init!))
         (*hop* (make-hop :limit 65536)))
@@ -142,7 +171,7 @@ CA-FILE A is a TLS server, which does not log its connections."
                      (- (server-connections b) b-before)))
       (observe "Host header A saw"
                (find "Host:" (new-lines a "HEADER" headers-before) :test #'search))
-      (observe "libcurl asked getaddrinfo for" asked)
+      (observe *asked-label* asked)
       (and (answer-p outcome)
            (equal (connected-to outcome) (list (server-address a) port))
            (equal "from A" (who-answered outcome))
@@ -163,7 +192,7 @@ CA-FILE A is a TLS server, which does not log its connections."
       (observe "ending" (if (answer-p outcome) :answer (who-answered outcome)))
       (observe "new connections at A, at B" (mapcar #'- after before))
       (observe "what A was sent" (find "Authorization" (server-log a) :test #'search))
-      (observe "libcurl asked getaddrinfo for" asked)
+      (observe *asked-label* asked)
       (and (failure-p outcome)
            (eq :refused-userinfo (failure-kind outcome))
            (equal before after)
@@ -171,16 +200,22 @@ CA-FILE A is a TLS server, which does not log its connections."
 
 (defun astray-noticed? (a b)
   "Choose A and have the transport connect to B, by another entry for CONNECT_TO
-than the one the hop made. True when the hop says so and B was sent no request."
+than the one the hop made; for a client in Lisp, by other octets for the socket. True
+when the hop says so and B was sent no request."
   (section "the transport led astray: A is chosen, CONNECT_TO names B")
-  (sb-int:encapsulate 'connect-to-entry 'astray
-                      (lambda (function address port)
-                        (declare (ignore address))
-                        (funcall function *b* port)))
+  (if (curl?)
+      (sb-int:encapsulate 'connect-to-entry 'astray
+                          (lambda (function address port)
+                            (declare (ignore address))
+                            (funcall function *b* port)))
+      (sb-int:encapsulate 'address-octets 'astray
+                          (lambda (function address)
+                            (declare (ignore address))
+                            (funcall function *b*))))
   (let* ((before (length (server-lines b "REQUEST")))
          (outcome (unwind-protect (fetch-one-hop "http://site.test/" *a* (server-port a)
                                                  :deadline 5)
-                    (sb-int:unencapsulate 'connect-to-entry 'astray))))
+                    (sb-int:unencapsulate (if (curl?) 'connect-to-entry 'address-octets) 'astray))))
     (sleep 0.3)
     (let ((requests (- (length (server-lines b "REQUEST")) before)))
       (observe "ending" (who-answered outcome))
@@ -189,6 +224,29 @@ than the one the hop made. True when the hop says so and B was sent no request."
       (and (failure-p outcome)
            (eq :wrong-address (failure-kind outcome))
            (zerop requests)))))
+
+(defun wrong-port-noticed? (a)
+  "As ASTRAY-NOTICED?, to the chosen address and the port of another server there."
+  (section "the transport led astray: the chosen address, another port")
+  (with-server (other (start-scripted-server! (steps-of "another port of A") :address *a*))
+    (let* ((name (if (curl?) 'connect-to-entry 'connect-socket!))
+           (port (server-port other))
+           (outcome
+             (progn
+               (sb-int:encapsulate name 'astray
+                                   (lambda (function &rest arguments)
+                                     (apply function (append (butlast arguments) (list port)))))
+               (unwind-protect (fetch-one-hop "http://site.test/" *a* (server-port a) :deadline 5)
+                 (sb-int:unencapsulate name 'astray)))))
+      (sleep 0.3)
+      (observe "ending" (who-answered outcome))
+      (observe "the transport reports" (connected-to outcome))
+      (observe "connections there" (server-connections other))
+      (observe "requests it was sent" (length (server-lines other "REQUEST")))
+      (and (failure-p outcome)
+           (eq :wrong-address (failure-kind outcome))
+           (= 1 (server-connections other))
+           (null (server-lines other "REQUEST"))))))
 
 (defun tls-shapes ()
   "An https URL, served on A by a TLS server, with a listener on B at the same port."
@@ -223,12 +281,15 @@ than the one the hop made. True when the hop says so and B was sent no request."
          (asked (take-asked!)))
     (observe "answered by" (who-answered outcome))
     (observe "the transport reports" (connected-to outcome))
-    (observe "libcurl asked getaddrinfo for" asked)
+    (observe *asked-label* asked)
     (observe "new connections at B" (- (server-connections b) b-before))
     (values (equal "from B" (who-answered outcome)) asked)))
 
 (observe "SPIKE_BREAK" *break*)
-(observe "getaddrinfo slots of libcurl now recorded" (hook-symbol! "libcurl" "getaddrinfo" (cffi:callback recording-getaddrinfo)))
+(if (curl?)
+    (observe "getaddrinfo slots of libcurl now recorded"
+             (funcall 'hook-symbol! "libcurl" "getaddrinfo" (cffi:callback recording-getaddrinfo)))
+    (record-lisp-resolver!))
 
 (section "what this process's system resolver says")
 (dolist (name (list "site.test" "localhost"))
@@ -276,15 +337,17 @@ than the one the hop made. True when the hop says so and B was sent no request."
                                   (refused-userinfo? "a user name and a password"
                                                      (format nil "http://user:secret@site.test:~D/" port)
                                                      a b))))
-           (noticed? (astray-noticed? a b)))
+           (noticed? (astray-noticed? a b))
+           (port-noticed? (wrong-port-noticed? a)))
       (verdict 1
-               (if (and controls refused? noticed? (null failed)) :pass :fail)
+               (if (and controls refused? noticed? port-noticed? (null failed)) :pass :fail)
                (format nil "~D of ~D URL shapes, https and a chosen ::1 among them, reached only the chosen address with no name looked up~
                             ~@[; failed: ~{~A~^, ~}~]; URLs with userinfo ~:[NOT refused~;refused, nothing sent~]; ~
-                            a connection led astray ~:[NOT noticed~;ended before the request~]; controls without a forced address ~
+                            a connection led astray ~:[NOT noticed~;ended before the request~], ~
+                            to another port ~:[NOT noticed~;too~]; controls without a forced address ~
                             ~:[DID NOT reach~;reached~] B"
                        (- (length results) (length failed)) (length results)
-                       failed refused? noticed? controls)))))
+                       failed refused? noticed? port-noticed? controls)))))
 
 ;;; Not part of the verdict
 

@@ -1,0 +1,226 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/silent-plain.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== silent and dripping peers
+   SPIKE_BREAK: NIL
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 33003)
+   used a proxy: NIL
+   curl's trace: NIL
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 2 s, run 1: (:SECONDS 2.008688d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 2 s, run 2: (:SECONDS 2.007418d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 2 s, run 3: (:SECONDS 2.00688d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 2 s, run 4: (:SECONDS 2.005387d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 2 s, run 5: (:SECONDS 2.006942d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   silent before the handshake, deadline 2 s, all five times: (2.008688d0
+                                                               2.007418d0
+                                                               2.00688d0
+                                                               2.005387d0
+                                                               2.006942d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 33003)
+   used a proxy: NIL
+   curl's trace: NIL
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 5 s, run 1: (:SECONDS 5.018043d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 5 s, run 2: (:SECONDS 5.019102d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 5 s, run 3: (:SECONDS 5.008749d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 5 s, run 4: (:SECONDS 5.006661d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent before the handshake, deadline 5 s, run 5: (:SECONDS 5.007053d0
+                                                      :OUTCOME :DEADLINE :CODE
+                                                      NIL :OCTETS 0)
+   silent before the handshake, deadline 5 s, all five times: (5.018043d0
+                                                               5.019102d0
+                                                               5.008749d0
+                                                               5.006661d0
+                                                               5.007053d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36381)
+   used a proxy: NIL
+   curl's trace: ("> GET /feed HTTP/1.1
+Host: site.test
+User-Agent: konbini-spike
+Accept: */*
+Connection: close
+Accept-Encoding: gzip, deflate
+
+"
+                  "> ")
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 2 s, run 1: (:SECONDS 2.003824d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 2 s, run 2: (:SECONDS 2.002895d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 2 s, run 3: (:SECONDS 2.002586d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 2 s, run 4: (:SECONDS 2.002884d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 2 s, run 5: (:SECONDS 2.003015d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   silent after the request, deadline 2 s, all five times: (2.003824d0
+                                                            2.002895d0
+                                                            2.002586d0
+                                                            2.002884d0
+                                                            2.003015d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36381)
+   used a proxy: NIL
+   curl's trace: ("> GET /feed HTTP/1.1
+Host: site.test
+User-Agent: konbini-spike
+Accept: */*
+Connection: close
+Accept-Encoding: gzip, deflate
+
+"
+                  "> ")
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 5 s, run 1: (:SECONDS 5.00675d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 5 s, run 2: (:SECONDS 5.005975d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 5 s, run 3: (:SECONDS 5.00604d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 5 s, run 4: (:SECONDS 5.006634d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   descriptors and threads, before and after: ((9 2) (9 2))
+   silent after the request, deadline 5 s, run 5: (:SECONDS 5.005265d0 :OUTCOME
+                                                   :DEADLINE :CODE NIL :OCTETS
+                                                   0)
+   silent after the request, deadline 5 s, all five times: (5.00675d0
+                                                            5.005975d0
+                                                            5.00604d0
+                                                            5.006634d0
+                                                            5.005265d0)
+   descriptors and threads, before and after the dripping runs: ((9 2) (9 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 39615)
+   used a proxy: NIL
+   head dripping, deadline 12 s: (:SECONDS 12.016342d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 0)
+   head dripping, deadline 12 s: (:SECONDS 12.016292d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 0)
+   head dripping, deadline 12 s: (:SECONDS 12.016395d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 0)
+   head dripping, deadline 12 s: (:SECONDS 12.016226d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 0)
+   head dripping, deadline 12 s: (:SECONDS 12.015459d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 0)
+   head dripping, deadline 12 s, all five times: (12.016342d0 12.016292d0
+                                                  12.016395d0 12.016226d0
+                                                  12.015459d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 3
+   connected to: ("127.0.0.1" 39847)
+   used a proxy: NIL
+   body dripping, deadline 12 s: (:SECONDS 12.014803d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 3)
+   body dripping, deadline 12 s: (:SECONDS 12.014725d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 3)
+   body dripping, deadline 12 s: (:SECONDS 12.014902d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 3)
+   body dripping, deadline 12 s: (:SECONDS 12.014222d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 3)
+   body dripping, deadline 12 s: (:SECONDS 12.014427d0 :OUTCOME :DEADLINE :CODE
+                                  NIL :OCTETS 3)
+   body dripping, deadline 12 s, all five times: (12.014803d0 12.014725d0
+                                                  12.014902d0 12.014222d0
+                                                  12.014427d0)
+   connections the server accepted: 5
+   the server's account: ("DONE 3 sent 4 octets" "DONE 5 sent 4 octets"
+                          "DONE 4 sent 4 octets" "DONE 2 sent 4 octets"
+                          "DONE 1 sent 4 octets")
+   connections the server accepted: 5
+   the server's account: ("DONE 5 sent 45 octets" "DONE 2 sent 45 octets"
+                          "DONE 1 sent 45 octets" "DONE 4 sent 45 octets"
+                          "DONE 3 sent 45 octets")
+
+== a peer that never accepts (an observation)
+   never accepted, scheme and seconds at a 3 s deadline: ("http" 3.003523d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: (NIL NIL)
+   used a proxy: NIL
+   curl's trace: NIL
+   never accepted, scheme and seconds at a 3 s deadline: ("https" 3.00341d0)
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: (NIL NIL)
+   used a proxy: NIL
+   curl's trace: NIL
+   connections the silent server accepted (warm-up and runs): 11
+   requests the silent-after-request server read: 10
+VERDICT 4 | pass | worst of 5 each: silent before the handshake, deadline 2 s: 2.009 s; silent before the handshake, deadline 5 s: 5.019 s; silent after the request, deadline 2 s: 2.004 s; silent after the request, deadline 5 s: 5.007 s; head dripping, deadline 12 s: 12.016 s; body dripping, deadline 12 s: 12.015 s
+[exit status 0]

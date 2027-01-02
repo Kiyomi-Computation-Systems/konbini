@@ -1,0 +1,28 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/close-delimited.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== a body that ends when the peer closes
+   answer, status: 200
+   headers: (("content-type" . "text/plain"))
+   body octets: 200032
+   connected to: ("127.0.0.1" 37937)
+   used a proxy: NIL
+   octets sent: 200032
+   the body's last octets: "the last octets before the close"
+   the server's log: ("LISTEN 127.0.0.1:37937" "ACCEPT 1 from 127.0.0.1:49932"
+                      "REQUEST 1 GET /feed HTTP/1.1"
+                      "HEADER 1 User-Agent: konbini-spike"
+                      "HEADER 1 Host: site.test" "HEADER 1 Accept: */*"
+                      "HEADER 1 Connection: close" "HEADER 1 Content-Length: 0"
+                      "HEADER 1 Accept-Encoding: gzip, deflate"
+                      "DONE 1 sent 200077 octets")
+VERDICT 5 | pass | 200032 octets returned, the first 200032 of the 200032 sent are intact
+
+== not part of the verdict: over TLS, the connection closed properly, and cut
+   closed by the server: (:ANSWER "hello, and mo")
+   cut: the server was killed: (:TRANSFER-FAILURE NIL
+                                "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X7B79C800D040) (SSL_get_error: 1). ERR_print_errors(): C0E67ACD797B0000:error:0A000126:SSL routines::unexpected eof while reading:ssl/record/rec_layer_s3.c:698:
+"
+                                :OCTETS 13)
+   what this shows: "without TLS a body like this that was cut short is an answer like any other; over TLS the cut is reported"
+[exit status 0]

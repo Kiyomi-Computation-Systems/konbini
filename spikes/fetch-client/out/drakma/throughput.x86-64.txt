@@ -1,0 +1,42 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/throughput.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== a body of 64 MiB with a Content-Length, three times
+   plain: (:SECONDS 0.197 :PROCESSOR 0.19 :CONSED-MIB 150 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.13 :PROCESSOR 0.129 :CONSED-MIB 131 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.105 :PROCESSOR 0.103 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   TLS: (:SECONDS 0.218 :PROCESSOR 0.192 :CONSED-MIB 133 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.122 :PROCESSOR 0.119 :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.116 :PROCESSOR 0.115 :CONSED-MIB 130 :RESULT (200 67108864))
+
+== the same over TLS, ended otherwise
+   TLS, chunks of 64 KiB: (:SECONDS 0.128 :PROCESSOR 0.126 :CONSED-MIB 131
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.118 :PROCESSOR 0.117 :CONSED-MIB 130
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.118 :PROCESSOR 0.118 :CONSED-MIB 130
+                           :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.122 :PROCESSOR 0.121 :CONSED-MIB 131
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.157 :PROCESSOR 0.149 :CONSED-MIB 130
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.146 :PROCESSOR 0.138 :CONSED-MIB 130
+                             :RESULT (200 67108864))
+
+== the same in gzip, which the octets make no smaller
+   TLS, gzip, a Content-Length: (:SECONDS 0.482 :PROCESSOR 0.466 :CONSED-MIB
+                                 135 :RESULT (200 67108864))
+   TLS, gzip, a Content-Length: (:SECONDS 0.341 :PROCESSOR 0.341 :CONSED-MIB
+                                 130 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 5.569 :PROCESSOR 5.567 :CONSED-MIB
+                                   130 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 5.513 :PROCESSOR 5.511 :CONSED-MIB
+                                   130 :RESULT (200 67108864))
+
+== small requests, one connection each
+   200 of them, plain: (:SECONDS 0.066 :PROCESSOR 0.045 :CONSED-MIB 10 :RESULT
+                        200)
+[exit status 0]

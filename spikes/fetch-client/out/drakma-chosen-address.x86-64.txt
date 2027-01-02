@@ -32,22 +32,22 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
      connections that reached the server: 0
 
 == way A: :real-host, the address as text
-   site.test: (:STATUS 200 :OCTETS 5 :URI "http://site.test:38191/feed")
+   site.test: (:STATUS 200 :OCTETS 5 :URI "http://site.test:40489/feed")
      the resolver was asked: ("127.0.0.2")
      connections that reached the server: 1
-   localhost: (:STATUS 200 :OCTETS 5 :URI "http://localhost:38191/feed")
+   localhost: (:STATUS 200 :OCTETS 5 :URI "http://localhost:40489/feed")
      the resolver was asked: ("127.0.0.2")
      connections that reached the server: 1
-   what http-request returns about the address (:uri is all): "http://site.test:38191/feed"
+   what http-request returns about the address (:uri is all): "http://site.test:40489/feed"
 
 == way A with :want-stream t, and the socket dug out of the stream
-   connected to, by getpeername: "127.0.0.2:38191"
+   connected to, by getpeername: "127.0.0.2:40489"
 
 == way B: :stream, a socket the caller connected
-   site.test: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:38191")
+   site.test: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:40489")
      the resolver was asked: ("127.0.0.2")
      connections that reached the server: 1
-   localhost: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:38191")
+   localhost: (:STATUS 200 :OCTETS 5 :CONNECTED-TO "127.0.0.2:40489")
      the resolver was asked: ("127.0.0.2")
      connections that reached the server: 1
 
@@ -60,19 +60,19 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    :real-host was silently ignored: T
 
 == the server's log
-   Host headers received: ("HEADER 1 Host: site.test:38191"
+   Host headers received: ("HEADER 1 Host: site.test:40489"
                            "HEADER 1 User-Agent: konbini-spike"
                            "HEADER 1 Accept: */*" "HEADER 1 Connection: close"
-                           "HEADER 2 Host: localhost:38191"
+                           "HEADER 2 Host: localhost:40489"
                            "HEADER 2 User-Agent: konbini-spike"
                            "HEADER 2 Accept: */*" "HEADER 2 Connection: close"
-                           "HEADER 3 Host: site.test:38191"
+                           "HEADER 3 Host: site.test:40489"
                            "HEADER 3 User-Agent: konbini-spike"
                            "HEADER 3 Accept: */*" "HEADER 3 Connection: close"
-                           "HEADER 4 Host: site.test:38191"
+                           "HEADER 4 Host: site.test:40489"
                            "HEADER 4 User-Agent: konbini-spike"
                            "HEADER 4 Accept: */*" "HEADER 4 Connection: close"
-                           "HEADER 5 Host: localhost:38191"
+                           "HEADER 5 Host: localhost:40489"
                            "HEADER 5 User-Agent: konbini-spike"
                            "HEADER 5 Accept: */*" "HEADER 5 Connection: close")
 

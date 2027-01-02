@@ -4,7 +4,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 304
    headers: (("etag" . "\"v1\"") ("content-length" . "5000"))
    body octets: 0
-   connected to: ("127.0.0.1" 42079)
+   connected to: ("127.0.0.1" 45707)
    used a proxy: NIL
    the request: ("REQUEST 1 GET /feed HTTP/1.1" "HEADER 1 Host: site.test"
                  "HEADER 1 Accept: */*"
@@ -17,7 +17,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 304
    headers: (("content-length" . "5"))
    body octets: 0
-   connected to: ("127.0.0.1" 36421)
+   connected to: ("127.0.0.1" 34155)
    used a proxy: NIL
 
 == fields the hop refuses

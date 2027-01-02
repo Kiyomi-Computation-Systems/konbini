@@ -1,0 +1,79 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/silent-tls.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== handshake, then silence
+   SPIKE_BREAK: NIL
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 35969)
+   used a proxy: NIL
+   deadline 2 s, run 1: (:SECONDS 2.008206d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 35969)
+   used a proxy: NIL
+   deadline 2 s, run 2: (:SECONDS 2.00621d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 3: (:SECONDS 2.005703d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 4: (:SECONDS 2.006025d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 5: (:SECONDS 2.005783d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, all five times: (2.008206d0 2.00621d0 2.005703d0 2.006025d0
+                                  2.005783d0)
+   deadline 5 s, run 1: (:SECONDS 5.009104d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 35969)
+   used a proxy: NIL
+   deadline 5 s, run 2: (:SECONDS 5.008179d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 3: (:SECONDS 5.008294d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 4: (:SECONDS 5.011833d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 5: (:SECONDS 5.008222d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, all five times: (5.009104d0 5.008179d0 5.008294d0 5.011833d0
+                                  5.008222d0)
+
+== silent in the middle of a body
+   ended by a Content-Length, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS
+                                             2.003949d0)
+   ended by a Content-Length, cancelled: (:OUTCOME :CANCELLED :SECONDS
+                                          0.028584d0)
+   ended by chunks, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.003739d0)
+   ended by chunks, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.028607d0)
+   ended by the close, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.002311d0)
+   ended by the close, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.02859d0)
+
+== over, and the connection left open
+   a whole body with a Content-Length: (:OUTCOME :ANSWER :SECONDS 0.322559d0)
+   a whole body in chunks: (:OUTCOME :ANSWER :SECONDS 0.323556d0)
+   a body without a length, past the limit of 10: (:OUTCOME :TOO-LARGE :SECONDS
+                                                   0.323273d0)
+   requests the server decrypted (warm-up and runs): 11
+VERDICT 3 | pass | worst of 5: 2.008 s at a 2 s deadline (ok), 5.012 s at 5 s (ok); 11 of 11 handshakes completed; silent in a body, by the deadline and when cancelled, and silent after it: ended in time
+[exit status 0]

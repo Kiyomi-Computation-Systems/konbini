@@ -18,6 +18,13 @@
 ;;;; memory after a full collection, and the octets that malloc_info of glibc
 ;;;; says are handed out. The second is exact, and the verdict rests on it.
 ;;;;
+;;;; For a client in Lisp the sockets are counted in place of the easy handles, the TLS
+;;;; contexts in place of the multi handles, and the TLS streams in place of the lists.
+;;;; The breaks act on those: leak-handle leaves a descriptor open for one socket in
+;;;; fifty, and leak-multi and leak-failed leave a context. A socket object that is only
+;;;; forgotten is closed by SBCL's collector, so the descriptors alone would not show it:
+;;;; the count does.
+;;;;
 ;;;; To watch the verdict fail, set SPIKE_BREAK:
 ;;;;   leak-handle  one easy handle in fifty is not cleaned up, though it is
 ;;;;                counted as if it were: only the memory can show it
@@ -89,6 +96,40 @@
                     (lambda (function list)
                       (funcall function list)
                       (count! *lists-freed*)))
+
+;;; The same for a client in Lisp
+
+(defun count-maker! (name counter)
+  (sb-int:encapsulate name 'count
+                      (lambda (function &rest arguments)
+                        (let ((made (apply function arguments)))
+                          (count! counter)
+                          made))))
+
+(defun count-closer! (name counter leaks?)
+  "LEAKS? is called with how many were closed before: true leaves this one open."
+  (sb-int:encapsulate name 'count
+                      (lambda (function thing)
+                        (let ((number (count! counter)))
+                          (cond ((not (funcall leaks? number)) (funcall function thing))
+                                ((eq counter *handles-cleaned*)
+                                 (funcall function thing)
+                                 (sb-posix:open "/dev/null" sb-posix:o-rdonly)))
+                          (when (and (eq counter *handles-cleaned*) (break? "skip-count")
+                                     (zerop (mod number 50)))
+                            (sb-ext:atomic-decf (counter-value counter)))))))
+
+(unless (curl?)
+  (count-maker! 'make-socket! *handles-created*)
+  (count-maker! 'make-tls-context! *multis-created*)
+  (count-maker! 'start-tls! *lists-created*)
+  (count-closer! 'close-socket! *handles-cleaned*
+                 (lambda (number) (and (break? "leak-handle") (zerop (mod number 50)))))
+  (count-closer! 'free-tls-context! *multis-cleaned*
+                 (lambda (number)
+                   (or (and (break? "leak-multi") (zerop (mod number 50)))
+                       (and (break? "leak-failed") (zerop (mod number 5))))))
+  (count-closer! 'close-tls! *lists-freed* (constantly nil)))
 
 (defun balance ()
   (list :handles (- (counter-value *handles-created*) (counter-value *handles-cleaned*))
@@ -198,10 +239,20 @@ all of it is the page of SITE, from the address of SITE."
     (failure
      (case (failure-kind outcome)
        (:deadline :deadline)
-       (:connect-failure (if (eql 7 (failure-code outcome)) :refused-connection :no-connection))
+       (:connect-failure (if (if (curl?)
+                                 (eql 7 (failure-code outcome))
+                                 (search "refused" (failure-message outcome) :test #'char-equal))
+                             :refused-connection
+                             :no-connection))
        (:refused-scheme :refused-scheme)
-       (:tls-failure (if (eql 60 (failure-code outcome)) :refused-certificate :other-tls-failure))
-       (:too-large (if (= 63 (failure-code outcome)) :too-large-by-curl :too-large-by-callback))
+       (:tls-failure (if (if (curl?)
+                             (eql 60 (failure-code outcome))
+                             (search "verify" (failure-message outcome)))
+                         :refused-certificate
+                         :other-tls-failure))
+       (:too-large (if (if (curl?) (= 63 (failure-code outcome)) (failure-message outcome))
+                       :too-large-by-curl
+                       :too-large-by-callback))
        (t (list (failure-kind outcome) (failure-code outcome) (failure-message outcome)))))))
 
 ;;; The workers
@@ -385,16 +436,17 @@ was for it, those of the warm-up included, and no request of another."
 
 ;;; What is global
 
-(section "what is global in this library")
+(when (curl?)
+  (section "what is global in this library"))
 
 (defun features ()
   (cffi:with-foreign-slots ((features) (%version-info 0) (:struct version-data))
     features))
 
-(observe "curl_version_info has CURL_VERSION_THREADSAFE (curl_global_init may race)"
-         (logbitp 30 (features)))
+(when (curl?)
+  (observe "curl_version_info has CURL_VERSION_THREADSAFE (curl_global_init may race)"
+           (logbitp 30 (features)))
 
-(defparameter *again*
   (let ((before (malloc-in-use)))
     (flet ((init-often! ()
              (let ((codes '()))
@@ -418,8 +470,10 @@ was for it, those of the warm-up included, and no request of another."
 (flet ((failed (checks) (mapcar #'car (remove-if #'cdr checks))))
   (verdict 13
            (if (and (null (failed *plain*)) (null (failed *tls*))) :pass :fail)
-           (format nil "2 x 1,000 plain: ~:[FAILED ~{~A~^, ~}~;nothing left, nothing crossed~*~]; 2 x ~D TLS: ~:[FAILED ~{~A~^, ~}~;nothing left, nothing crossed~*~]; ~D easy handles created, ~D cleaned up; ~D multi handles created, ~D cleaned up"
+           (format nil "2 x 1,000 plain: ~:[FAILED ~{~A~^, ~}~;nothing left, nothing crossed~*~]; 2 x ~D TLS: ~:[FAILED ~{~A~^, ~}~;nothing left, nothing crossed~*~]; ~D ~A created, ~D cleaned up; ~D ~A created, ~D cleaned up"
                    (null (failed *plain*)) (failed *plain*)
                    *tls-requests* (null (failed *tls*)) (failed *tls*)
-                   (counter-value *handles-created*) (counter-value *handles-cleaned*)
-                   (counter-value *multis-created*) (counter-value *multis-cleaned*))))
+                   (counter-value *handles-created*) (if (curl?) "easy handles" "sockets")
+                   (counter-value *handles-cleaned*)
+                   (counter-value *multis-created*) (if (curl?) "multi handles" "TLS contexts")
+                   (counter-value *multis-cleaned*))))
