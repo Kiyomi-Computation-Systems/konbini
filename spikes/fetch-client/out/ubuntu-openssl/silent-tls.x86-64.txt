@@ -1,0 +1,62 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/silent-tls.lisp
+
+== handshake, then silence
+   SPIKE_BREAK: NIL
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed between two calls of curl"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 34817)
+   used a proxy: NIL
+   deadline 2 s, run 1: (:SECONDS 2.000563d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed between two calls of curl"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 34817)
+   used a proxy: NIL
+   deadline 2 s, run 2: (:SECONDS 2.000962d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 3: (:SECONDS 2.000482d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 4: (:SECONDS 2.000825d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 5: (:SECONDS 2.000952d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, all five times: (2.000563d0 2.000962d0 2.000482d0 2.000825d0
+                                  2.000952d0)
+   deadline 5 s, run 1: (:SECONDS 5.001386d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed between two calls of curl"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 34817)
+   used a proxy: NIL
+   deadline 5 s, run 2: (:SECONDS 5.000677d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 3: (:SECONDS 5.00087d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 4: (:SECONDS 5.000516d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 5: (:SECONDS 5.001248d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, all five times: (5.001386d0 5.000677d0 5.00087d0 5.000516d0
+                                  5.001248d0)
+   requests the server decrypted (warm-up and runs): 11
+VERDICT 3 | pass | worst of 5: 2.001 s at a 2 s deadline (ok), 5.001 s at 5 s (ok); 11 of 11 handshakes completed
+[exit status 0]

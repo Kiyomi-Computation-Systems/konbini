@@ -1,0 +1,95 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/trailers.lisp
+   SPIKE_BREAK: NIL
+   the cap, octets: 16384
+
+== no trailers
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 37319)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 0
+   trailer lines the hop was given: 0
+   VmHWM growth, KiB: 2284
+   malloc's growth at a trailer line, most, KiB (curl's own): 0
+   octets Lisp allocated, KiB: 36
+
+== 16 MB of trailers: 4,000 lines of 4,000 octets
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 34393)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16000000
+   trailer lines the hop was given: 5
+   VmHWM growth, KiB: 52
+   malloc's growth at a trailer line, most, KiB (curl's own): 51
+   octets Lisp allocated, KiB: 30
+
+== trailers of exactly the cap
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 46833)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16384
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 52
+   malloc's growth at a trailer line, most, KiB (curl's own): 43
+   octets Lisp allocated, KiB: 30
+
+== one octet more than the cap
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 43775)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16385
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 52
+   malloc's growth at a trailer line, most, KiB (curl's own): 45
+   octets Lisp allocated, KiB: 30
+
+== the same 16 MB, and a field HTTP/x: 100 in the head
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 41705)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16000000
+   trailer lines the hop was given: 5
+   VmHWM growth, KiB: 56
+   malloc's growth at a trailer line, most, KiB (curl's own): 48
+   octets Lisp allocated, KiB: 30
+
+== a Location, then HTTP/x: y
+   answer, status: 302
+   headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 45993)
+   used a proxy: NIL
+
+== a Location, then HTTP/1.1: 100, HTTP/1.1 : 100
+   answer, status: 302
+   headers: (("location" . "/next") ("http/1.1" . "100") ("http/1.1 " . "100")
+             ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 38937)
+   used a proxy: NIL
+
+== a Location, then HTTP/x: y
+   answer, status: 302
+   headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 34529)
+   used a proxy: NIL
+
+== conclusion
+VERDICT 7 | pass | 16 MB of trailers stopped at 16384 octets, the peak grew by 52 KiB, by 56 with a field HTTP/x: 100 in the head; exactly the cap passes, one octet more does not; such a field drops no Location
+[exit status 0]

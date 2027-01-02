@@ -1,0 +1,31 @@
+#!/bin/sh
+# The pinned Guix development container with Guix's curl, and gzip, added.
+#
+#   spikes/fetch-client/env CMD [ARG...]    from anywhere in this checkout
+#
+# It is scripts/guix-env with two more packages: `guix shell` adds the
+# packages named on its command line to those of the manifest, and both come
+# from the revision channels.scm pins. gzip is here for the probes that serve
+# a compressed body. Everything else is the same, so
+# scripts/guix-env-enter still sets up the directories and LD_LIBRARY_PATH,
+# which is how CFFI finds libcurl.so.4 by bare name.
+#
+# scripts/guix-env-enter puts the compile cache under this checkout's own
+# .guix-env/, so a worktree does not share one with the main checkout.
+set -eu
+
+if [ -n "${GUIX_ENVIRONMENT:-}" ]; then
+  echo "fetch-client/env: already inside a Guix environment; run the command directly" >&2
+  exit 2
+fi
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$root"
+
+if [ $# -eq 0 ]; then
+  set -- bash
+fi
+
+exec guix time-machine -C channels.scm -- shell -m manifest.scm curl gzip \
+  --container --network '--preserve=^(TERM|COLORTERM|LANG)$' \
+  -- sh scripts/guix-env-enter "$@"

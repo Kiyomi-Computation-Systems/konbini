@@ -1,0 +1,5 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-silent-tls.lisp
+
+== Drakma
+   drakma: "not run: Drakma is not restored under .guix-env/drakma/ (RESULT.org says how)"
+[exit status 0]

@@ -1,0 +1,491 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/callback-unwind.lisp
+
+== write: a condition unwinds from the write callback, 200 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700038 :RSS-KIB 58988
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2726798 :RSS-KIB 58336
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 3976899 :RSS-KIB 59784
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 51 :PERFORMS-RETURNED 1)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 5251427 :RSS-KIB 61360
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 101 :PERFORMS-RETURNED 1)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 6525955 :RSS-KIB 62832
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 151 :PERFORMS-RETURNED 1)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 7800483 :RSS-KIB 64428
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 201 :PERFORMS-RETURNED 1)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 7804071 :RSS-KIB 64356
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 0 :MULTIS-FREED 0 :PERFORMS-ENTERED
+                         202 :PERFORMS-RETURNED 2)
+END
+   exit status: 0
+
+== write-multi: the same, through curl_multi_perform
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700933 :RSS-KIB 58996
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 1
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 4 :PERFORMS-RETURNED 4)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2736317 :RSS-KIB 58340
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 8 :PERFORMS-RETURNED 7)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 4433777 :RSS-KIB 60228
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 1 :PERFORMS-ENTERED 160 :PERFORMS-RETURNED 110)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 6163585 :RSS-KIB 62252
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 101
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 324 :PERFORMS-RETURNED 224)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 7893392 :RSS-KIB 64176
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 151
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 482 :PERFORMS-RETURNED 332)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 9622316 :RSS-KIB 66204
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 201
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 647 :PERFORMS-RETURNED 447)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 9625825 :RSS-KIB 66132
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 202 :MULTIS-FREED 2 :PERFORMS-ENTERED
+                         651 :PERFORMS-RETURNED 451)
+END
+   exit status: 0
+
+== header: a condition unwinds from the header callback, 200 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700038 :RSS-KIB 58972
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2726702 :RSS-KIB 58324
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 3979537 :RSS-KIB 59436
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 51 :PERFORMS-RETURNED 1)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 5257201 :RSS-KIB 60484
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 101 :PERFORMS-RETURNED 1)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 6534865 :RSS-KIB 61400
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 151 :PERFORMS-RETURNED 1)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 7812529 :RSS-KIB 62568
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 201 :PERFORMS-RETURNED 1)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 7816117 :RSS-KIB 62524
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 0 :MULTIS-FREED 0 :PERFORMS-ENTERED
+                         202 :PERFORMS-RETURNED 2)
+END
+   exit status: 0
+
+== header-multi: the same, through curl_multi_perform
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700933 :RSS-KIB 58932
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 1
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 4 :PERFORMS-RETURNED 4)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2736204 :RSS-KIB 58336
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 7 :PERFORMS-RETURNED 6)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 4433706 :RSS-KIB 59868
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 1 :PERFORMS-ENTERED 154 :PERFORMS-RETURNED 104)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 6162585 :RSS-KIB 61496
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 101
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 303 :PERFORMS-RETURNED 203)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 7891424 :RSS-KIB 62972
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 151
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 451 :PERFORMS-RETURNED 301)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 9620302 :RSS-KIB 64428
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 201
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 601 :PERFORMS-RETURNED 401)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 9623810 :RSS-KIB 64400
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 202 :MULTIS-FREED 2 :PERFORMS-ENTERED
+                         604 :PERFORMS-RETURNED 404)
+END
+   exit status: 0
+
+== progress: a condition unwinds from the progress callback, 200 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700038 :RSS-KIB 59120
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2709661 :RSS-KIB 58324
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 3156131 :RSS-KIB 58908
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 51 :PERFORMS-RETURNED 1)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 3610643 :RSS-KIB 59728
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 101 :PERFORMS-RETURNED 1)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 4065171 :RSS-KIB 60364
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 151 :PERFORMS-RETURNED 1)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 4519699 :RSS-KIB 61176
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 0
+               :MULTIS-FREED 0 :PERFORMS-ENTERED 201 :PERFORMS-RETURNED 1)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 4523574 :RSS-KIB 61156
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 0 :MULTIS-FREED 0 :PERFORMS-ENTERED
+                         202 :PERFORMS-RETURNED 2)
+END
+   exit status: 0
+
+== progress-multi: the same, through curl_multi_perform
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700933 :RSS-KIB 59064
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 1
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 3 :PERFORMS-RETURNED 3)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2719662 :RSS-KIB 58348
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 5 :PERFORMS-RETURNED 4)
+   after 50: (:DESCRIPTORS 106 :MALLOC-IN-USE 3612655 :RSS-KIB 59368
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 1 :PERFORMS-ENTERED 103 :PERFORMS-RETURNED 53)
+   after 100: (:DESCRIPTORS 206 :MALLOC-IN-USE 4523235 :RSS-KIB 60632
+               :HANDLES-CREATED 101 :CLEANUP-RETURNED 101 :MULTIS-CREATED 101
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 203 :PERFORMS-RETURNED 103)
+   after 150: (:DESCRIPTORS 306 :MALLOC-IN-USE 5434275 :RSS-KIB 61716
+               :HANDLES-CREATED 151 :CLEANUP-RETURNED 151 :MULTIS-CREATED 151
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 303 :PERFORMS-RETURNED 153)
+   after 200: (:DESCRIPTORS 406 :MALLOC-IN-USE 6345235 :RSS-KIB 62968
+               :HANDLES-CREATED 201 :CLEANUP-RETURNED 201 :MULTIS-CREATED 201
+               :MULTIS-FREED 1 :PERFORMS-ENTERED 403 :PERFORMS-RETURNED 203)
+   hops that unwound through the function that performs: 200
+   a later hop in this process: (200 20000)
+   after the later hop: (:DESCRIPTORS 406 :MALLOC-IN-USE 6349815 :RSS-KIB 62952
+                         :HANDLES-CREATED 202 :CLEANUP-RETURNED 202
+                         :MULTIS-CREATED 202 :MULTIS-FREED 2 :PERFORMS-ENTERED
+                         406 :PERFORMS-RETURNED 206)
+END
+   exit status: 0
+
+== reuse: the same easy handle is used again after an unwind
+   first transfer on the handle: :UNWOUND
+   descriptors: 8
+   second transfer on the same handle: (:CODE 2 "Failed initialization" :OCTETS
+                                        0)
+   third transfer on the same handle: (:CODE 2 "Failed initialization" :OCTETS
+                                       0)
+   descriptors after curl_easy_cleanup: 8
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-waiting: terminate-thread while curl waits for a silent peer, 50 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2700038 :RSS-KIB 67636
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2726337 :RSS-KIB 67168
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   after 25: (:DESCRIPTORS 32 :MALLOC-IN-USE 3298433 :RSS-KIB 67440
+              :HANDLES-CREATED 26 :CLEANUP-RETURNED 26 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 26 :PERFORMS-RETURNED 1)
+   after 50: (:DESCRIPTORS 57 :MALLOC-IN-USE 3892689 :RSS-KIB 67856
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 51 :PERFORMS-RETURNED 1)
+   how the threads ended: (:TERMINATED)
+   the longest wait for a terminated thread, seconds: 3.02d-4
+   threads still alive: 1
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-receiving: terminate-thread while curl receives at full speed, 50 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2700038 :RSS-KIB 67636
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2726337 :RSS-KIB 216532
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   after 25: (:DESCRIPTORS 46 :MALLOC-IN-USE 3322962 :RSS-KIB 70580
+              :HANDLES-CREATED 26 :CLEANUP-RETURNED 26 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 26 :PERFORMS-RETURNED 1)
+   after 50: (:DESCRIPTORS 86 :MALLOC-IN-USE 3943217 :RSS-KIB 71184
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 0
+              :MULTIS-FREED 0 :PERFORMS-ENTERED 51 :PERFORMS-RETURNED 1)
+   how the threads ended: (:TERMINATED)
+   the longest wait for a terminated thread, seconds: 2.62d-4
+   threads still alive: 1
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-waiting-multi: terminate-thread at any moment of the real hop, a silent peer, 50 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2703480 :RSS-KIB 67872
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 2 :PERFORMS-ENTERED 14 :PERFORMS-RETURNED 14)
+   after 50: (:DESCRIPTORS 7 :MALLOC-IN-USE 2705317 :RSS-KIB 67176
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 51 :PERFORMS-ENTERED 136 :PERFORMS-RETURNED 136)
+   how the threads ended: (:TERMINATED)
+   threads that had made a multi handle by then: 49
+   the longest wait for a terminated thread, seconds: 9.72d-4
+   threads still alive: 1
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-receiving-multi: terminate-thread at any moment of the real hop, a body at full speed, 50 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2703482 :RSS-KIB 70064
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 2 :PERFORMS-ENTERED 8025 :PERFORMS-RETURNED 8025)
+   after 50: (:DESCRIPTORS 7 :MALLOC-IN-USE 2705299 :RSS-KIB 70004
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 51 :PERFORMS-ENTERED 54962 :PERFORMS-RETURNED 54962)
+   how the threads ended: (:TERMINATED)
+   threads that had made a multi handle by then: 49
+   the longest wait for a terminated thread, seconds: 2.71d-4
+   threads still alive: 1
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-handshake-multi: terminate-thread at any moment of the real hop, TLS handshake unanswered, 50 times
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2973893 :RSS-KIB 70232
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 2 :PERFORMS-ENTERED 15 :PERFORMS-RETURNED 15)
+   after 50: (:DESCRIPTORS 7 :MALLOC-IN-USE 2975717 :RSS-KIB 69348
+              :HANDLES-CREATED 51 :CLEANUP-RETURNED 51 :MULTIS-CREATED 51
+              :MULTIS-FREED 51 :PERFORMS-ENTERED 130 :PERFORMS-RETURNED 130)
+   how the threads ended: (:TERMINATED)
+   threads that had made a multi handle by then: 49
+   the longest wait for a terminated thread, seconds: 0.063011d0
+   threads still alive: 1
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== terminate-deferred: terminate-thread with interrupts deferred around curl_easy_perform
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2700038 :RSS-KIB 58912
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   terminated, then cancelled 1.3 s later: (:ALIVE-UNTIL-CANCELLED T :ENDING
+                                            :TERMINATED
+                                            :SECONDS-OF-A-GC-MEANWHILE
+                                            0.001302d0 :SECONDS-AFTER-CANCEL
+                                            0.709153d0)
+   terminated, then cancelled 1.3 s later: (:ALIVE-UNTIL-CANCELLED T :ENDING
+                                            :TERMINATED
+                                            :SECONDS-OF-A-GC-MEANWHILE
+                                            0.001333d0 :SECONDS-AFTER-CANCEL
+                                            0.704813d0)
+   terminated, then cancelled 1.3 s later: (:ALIVE-UNTIL-CANCELLED T :ENDING
+                                            :TERMINATED
+                                            :SECONDS-OF-A-GC-MEANWHILE
+                                            0.001386d0 :SECONDS-AFTER-CANCEL
+                                            0.700087d0)
+   terminated, then cancelled 1.3 s later: (:ALIVE-UNTIL-CANCELLED T :ENDING
+                                            :TERMINATED
+                                            :SECONDS-OF-A-GC-MEANWHILE 0.0011d0
+                                            :SECONDS-AFTER-CANCEL 0.702163d0)
+   terminated, then cancelled 1.3 s later: (:ALIVE-UNTIL-CANCELLED T :ENDING
+                                            :TERMINATED
+                                            :SECONDS-OF-A-GC-MEANWHILE
+                                            0.001142d0 :SECONDS-AFTER-CANCEL
+                                            0.702215d0)
+   after 5: (:DESCRIPTORS 7 :MALLOC-IN-USE 2703814 :RSS-KIB 60380
+             :HANDLES-CREATED 6 :CLEANUP-RETURNED 6 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 6 :PERFORMS-RETURNED 6)
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== sigint: SIGINT to the main thread while curl waits
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2700038 :RSS-KIB 67756
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+   ending: :UNWOUND-BY-INTERACTIVE-INTERRUPT
+   seconds: 0.500228d0
+   after 1: (:DESCRIPTORS 8 :MALLOC-IN-USE 2726267 :RSS-KIB 67140
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 2 :PERFORMS-RETURNED 1)
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== sigint-multi: the same, the hop's own way
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 7 :MALLOC-IN-USE 2700933 :RSS-KIB 67836
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 1
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 3 :PERFORMS-RETURNED 3)
+   ending: :UNWOUND-BY-INTERACTIVE-INTERRUPT
+   seconds: 0.500188d0
+   after 1: (:DESCRIPTORS 7 :MALLOC-IN-USE 2705635 :RSS-KIB 67160
+             :HANDLES-CREATED 2 :CLEANUP-RETURNED 2 :MULTIS-CREATED 2
+             :MULTIS-FREED 2 :PERFORMS-ENTERED 14 :PERFORMS-RETURNED 14)
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== stack-handled: stack exhaustion in the write callback, handled outside the hop
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700038 :RSS-KIB 58988
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+   after 5: (:DESCRIPTORS 16 :MALLOC-IN-USE 2830626 :RSS-KIB 58480
+             :HANDLES-CREATED 6 :CLEANUP-RETURNED 6 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 6 :PERFORMS-RETURNED 1)
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== stack-handled-multi: the same, through curl_multi_perform
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700933 :RSS-KIB 58936
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 1
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 3 :PERFORMS-RETURNED 3)
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+   ending: SB-KERNEL::CONTROL-STACK-EXHAUSTED
+INFO: Control stack guard page reprotected "sbcl"
+   after 5: (:DESCRIPTORS 16 :MALLOC-IN-USE 2877343 :RSS-KIB 58520
+             :HANDLES-CREATED 6 :CLEANUP-RETURNED 6 :MULTIS-CREATED 6
+             :MULTIS-FREED 1 :PERFORMS-ENTERED 20 :PERFORMS-RETURNED 15)
+   a later hop in this process: (200 20000)
+END
+   exit status: 0
+
+== stack-unhandled: stack exhaustion in the write callback, not handled
+   a later hop in this process: (200 20000)
+   after 0: (:DESCRIPTORS 6 :MALLOC-IN-USE 2700038 :RSS-KIB 59116
+             :HANDLES-CREATED 1 :CLEANUP-RETURNED 1 :MULTIS-CREATED 0
+             :MULTIS-FREED 0 :PERFORMS-ENTERED 1 :PERFORMS-RETURNED 1)
+INFO: Control stack guard page unprotected "sbcl"
+Control stack guard page temporarily disabled: proceed with caution
+While evaluating the form starting at line 314, column 0
+  of #P"probes/callback-unwind-child.lisp":
+Unhandled SB-KERNEL::CONTROL-STACK-EXHAUSTED in thread #<SB-THREAD:THREAD tid=34123 "main thread" RUNNING
+                                                          {1001AF0663}>:
+  Control stack exhausted (no more space for function call frames).
+This is probably due to heavily nested or infinitely recursive function
+calls, or a tail call that SBCL cannot or has not optimized away.
+
+PROCEED WITH CAUTION.
+
+   [a backtrace of 1003 lines, left out]
+   exit status: 1
+
+== unhandled: (error c) in the write callback, C not an ERROR, not handled
+   a later hop in this process: (200 20000)
+Unhandled PLANTED-NOTICE in thread #<SB-THREAD:THREAD tid=34119 "main thread" RUNNING
+                                      {100B6406E3}>:
+  Condition FETCH-CLIENT::PLANTED-NOTICE was signalled.
+
+   [a backtrace of 35 lines, left out]
+   exit status: 1
+
+== summary: how the process of each scenario ended, and what it held more at its end
+   write: (:SURVIVED
+           (:DESCRIPTORS 400 :MALLOC 5104033 :EASY-HANDLES 0 :MULTI-HANDLES 0
+            :PERFORMS-LEFT-BY-UNWINDING 200))
+   write-multi: (:SURVIVED
+                 (:DESCRIPTORS 400 :MALLOC 6924892 :EASY-HANDLES 0
+                  :MULTI-HANDLES 200 :PERFORMS-LEFT-BY-UNWINDING 200))
+   header: (:SURVIVED
+            (:DESCRIPTORS 400 :MALLOC 5116079 :EASY-HANDLES 0 :MULTI-HANDLES 0
+             :PERFORMS-LEFT-BY-UNWINDING 200))
+   header-multi: (:SURVIVED
+                  (:DESCRIPTORS 400 :MALLOC 6922877 :EASY-HANDLES 0
+                   :MULTI-HANDLES 200 :PERFORMS-LEFT-BY-UNWINDING 200))
+   progress: (:SURVIVED
+              (:DESCRIPTORS 400 :MALLOC 1823536 :EASY-HANDLES 0 :MULTI-HANDLES
+               0 :PERFORMS-LEFT-BY-UNWINDING 200))
+   progress-multi: (:SURVIVED
+                    (:DESCRIPTORS 400 :MALLOC 3648882 :EASY-HANDLES 0
+                     :MULTI-HANDLES 200 :PERFORMS-LEFT-BY-UNWINDING 200))
+   reuse: (:SURVIVED :NO-TWO-SAMPLES)
+   terminate-waiting: (:SURVIVED
+                       (:DESCRIPTORS 50 :MALLOC 1192651 :EASY-HANDLES 0
+                        :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 50))
+   terminate-receiving: (:SURVIVED
+                         (:DESCRIPTORS 79 :MALLOC 1243179 :EASY-HANDLES 0
+                          :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 50))
+   terminate-waiting-multi: (:SURVIVED
+                             (:DESCRIPTORS 0 :MALLOC 1837 :EASY-HANDLES 0
+                              :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 0))
+   terminate-receiving-multi: (:SURVIVED
+                               (:DESCRIPTORS 0 :MALLOC 1817 :EASY-HANDLES 0
+                                :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 0))
+   terminate-handshake-multi: (:SURVIVED
+                               (:DESCRIPTORS 0 :MALLOC 1824 :EASY-HANDLES 0
+                                :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 0))
+   terminate-deferred: (:SURVIVED
+                        (:DESCRIPTORS 0 :MALLOC 3776 :EASY-HANDLES 0
+                         :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 0))
+   sigint: (:SURVIVED
+            (:DESCRIPTORS 1 :MALLOC 26229 :EASY-HANDLES 0 :MULTI-HANDLES 0
+             :PERFORMS-LEFT-BY-UNWINDING 1))
+   sigint-multi: (:SURVIVED
+                  (:DESCRIPTORS 0 :MALLOC 4702 :EASY-HANDLES 0 :MULTI-HANDLES 0
+                   :PERFORMS-LEFT-BY-UNWINDING 0))
+   stack-handled: (:SURVIVED
+                   (:DESCRIPTORS 10 :MALLOC 130588 :EASY-HANDLES 0
+                    :MULTI-HANDLES 0 :PERFORMS-LEFT-BY-UNWINDING 5))
+   stack-handled-multi: (:SURVIVED
+                         (:DESCRIPTORS 10 :MALLOC 176410 :EASY-HANDLES 0
+                          :MULTI-HANDLES 5 :PERFORMS-LEFT-BY-UNWINDING 5))
+   stack-unhandled: ((:DIED 1) :NO-TWO-SAMPLES)
+   unhandled: ((:DIED 1) :NO-TWO-SAMPLES)
+
+== conclusion
+VERDICT 12 | fail | an interrupt mid-hop left something, or died: sigint-multi; 
+[exit status 0]

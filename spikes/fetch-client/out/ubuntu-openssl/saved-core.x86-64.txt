@@ -1,0 +1,26 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/saved-core.lisp
+   SPIKE_BREAK: NIL
+
+== the build
+   exit code of the build: 0
+   what it printed of its hop: "   before the save: a hop, and curl initialized: ((:ANSWER 200) T)"
+   octets of the executable: 52370192
+
+== the run, in a new process
+   exit code: 0
+   the library SBCL opened again, by the name CFFI gave it: "libcurl.so.4"
+   its version: "libcurl/8.20.0 OpenSSL/3.0.13 zlib/1.3"
+   believed curl initialized as it started: NIL
+   variables set as it started: ("SSL_CERT_FILE" "SSL_CERT_DIR" "SSLKEYLOGFILE")
+   variables set after the hops: NIL
+   a server :ca-file vouches for, one the environment does, the first again: ((:ANSWER
+                                                                               200)
+                                                                              (:TLS-FAILURE
+                                                                               60)
+                                                                              (:ANSWER
+                                                                               200))
+   a file of TLS keys was written: NIL
+
+== conclusion
+   a saved executable: "pass: libcurl opened and initialized again, the variables removed, the hops as they should be"
+[exit status 0]

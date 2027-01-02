@@ -1,0 +1,291 @@
+#+title: Spike 7 result: the HTTP client under konbini.lib.fetch
+
+* Status
+
+Run on 2027-01-01, inside the three-day time box. The question is
+=QUESTION.org=. The probes, a throwaway binding and a throwaway hop exist and
+run; =GUIDE.org= says how. No product code, ADR or plan text was changed, and
+=ocicl.csv= is as it was: Drakma was restored outside it for three probes and
+is deleted again.
+
+* Answer
+
+*libcurl meets every case.* With curl 8.20.0, called through CFFI, a hop can
+be built in which every rule the question names is enforced in the transport.
+The fourteen cases pass on x86-64 in the development container. On arm64 and
+x86-64 under Ubuntu, with the same curl release built on OpenSSL, twelve pass
+and two (12 and 13) miss a bound on foreign memory that was set on the
+container's figures; nothing is left open, no descriptor and no handle, and
+the figures are below. The two architectures agree in every verdict.
+
+Drakma is not needed as a fallback. It meets cases 1 and 2 with conditions
+and does not meet case 3 by itself; see "Drakma".
+
+The answer has conditions the product must keep, under "What the product must
+do". Four of them are not what the question or ADR 0018 assumed, and are for
+the owner: "For the owner".
+
+* Where it ran
+
+| Name in the tables | Where | curl | TLS library | Evidence |
+|--------------------+-------+------+-------------+----------|
+| container | The Guix development container, x86-64 | 8.20.0, Guix's | GnuTLS 3.8.13 | =out/*.x86-64.txt= |
+| Ubuntu, arm64 and x86-64 | CI runners, Ubuntu 24.04 | 8.20.0, built in the run from curl.se's archive | OpenSSL 3.0.13 | =out/ubuntu-openssl/= |
+| Ubuntu's own curl | The same runners | 8.5.0 | OpenSSL 3.0.13 | =out/ubuntu-curl-8.5.0/= (the probes that differ) |
+
+There is no arm64 run on GnuTLS and no run in the release image. The CI
+workflow that made the Ubuntu evidence was started by pushing a branch and is
+not part of this pull request.
+
+* Cases
+
+A case passes only if every probe named for it prints a passing verdict; a
+probe that prints none, exits non-zero or is stopped fails the run.
+
+| # | Case | Container x86-64 | Ubuntu arm64 | Ubuntu x86-64 | Probes |
+|---+------+------------------+--------------+---------------+--------|
+| 1 | Chosen address | pass | pass | pass | =chosen-address=, =url-and-netrc= |
+| 2 | Chosen address with TLS | pass | pass | pass | =chosen-address-tls=, =trust-env=, =saved-core= |
+| 3 | Silent TLS peer | pass | pass | pass | =silent-tls= |
+| 4 | Silent or dripping peer | pass | pass | pass | =silent-plain= |
+| 5 | Body delimited by close | pass | pass | pass | =close-delimited= |
+| 6 | Compressed bomb | pass | pass | pass | =gzip-bomb= |
+| 7 | Plain body past the limit | pass | pass | pass | =plain-limit=, =trailers=, =wire-octets= |
+| 8 | Redirect | pass | pass | pass | =redirect= |
+| 9 | Refused schemes | pass | pass | pass | =schemes= |
+| 10 | Proxy variables | pass | pass | pass | =proxy-env= |
+| 11 | Cancellation | pass | pass | pass | =cancel= |
+| 12 | Condition in a callback | pass | fail | fail | =callback-condition=, =callback-unwind= |
+| 13 | Two workers, 1,000 requests each | pass | fail | fail | =two-workers= |
+| 14 | Version report | pass | pass | pass | =version= |
+
+What each verdict rests on, from the container's run:
+
+1. 14 URL shapes, https and a chosen =::1= among them, reached only the
+   chosen address and the system resolver was never called (a hook on
+   =getaddrinfo= counts). The transport reports the address; the hop compares
+   it with the chosen one by value and ends before the request if they
+   differ.
+2. The name is sent for SNI and the certificate is verified against the
+   name. A certificate for another name, from an unknown authority, or naming
+   only the address is refused.
+3. Worst of five: 2.001 s at a 2 s deadline, 5.001 s at 5 s.
+4. Silent before the handshake, silent after the request, a dripping head
+   and a dripping body: each within 2 ms of its deadline.
+5. 200,032 octets sent, 200,032 returned, intact.
+6. 1,042,069 octets inflating to 1 GiB stopped at 1,048,576 delivered; the
+   peak grew by 2,712 KiB.
+7. Stopped at the limit with an honest =Content-Length= and with none;
+   exactly the limit passes and one octet more does not.
+8. 301, 302, 303, 307 and 308 returned with their =Location=; one request.
+9. =file:=, =ftp:=, =gopher:= and =dict:= refused by curl with no connection,
+   as a URL and as a =Location=; a watched local file was never opened.
+10. With the four proxy variables set, http and https went to the chosen
+    address and the proxy saw nothing.
+11. Every phase returns within a second of the flag: worst 50 ms with a
+    dripping body, 46 ms with TCP unanswered, 46 ms with the TLS handshake
+    unanswered, 48 ms with a stalled body.
+12. An error in the write, header, progress or trace callback is recorded,
+    the transfer stops, handles are cleaned up and the next hop works.
+    =callback-unwind= shows what unwinding through C costs (below).
+13. 2 x 1,000 plain and 2 x 200 TLS requests: no descriptor, handle or
+    thread left, no response crossed between workers; 2,481 easy and 2,481
+    multi handles created and cleaned up. =curl_global_init= is process-wide
+    and is called once under a lock; everything else is per hop.
+14. =curl_version= gives "curl 8.20.0" and "GnuTLS 3.8.13" (on Ubuntu
+    "OpenSSL 3.0.13"): both can be held to a pin.
+
+** The two failures on OpenSSL
+
+Both are bounds on =malloc='s growth, set from the container's figures.
+
+| Measure | Container | Ubuntu arm64 | Ubuntu x86-64 |
+|---------+-----------+--------------+---------------|
+| Case 13, 400 TLS requests, growth from the first pause to the last, octets | 3,956 | 34,966 | 48,554 |
+| Case 13, the same, from before the workers to after they ended | 184 | 579 | 744 |
+| Case 12, after 50 threads interrupted by SIGINT mid-hop (bound: 4,096) | 972 | 4,702 | 4,702 |
+| Descriptors and handles left, both cases | 0 | 0 | 0 |
+
+The spike did not find what holds the memory. The second row says it is
+given back when the threads end, and 4,702 is the same on both architectures,
+which reads as state OpenSSL keeps per thread or once per process and not as
+a loss per request. That is an inference; a run of many more requests on
+OpenSSL would settle it.
+
+* What was found beyond the cases
+
+A read-only review planted 21 defects in the hop and tried hostile responses
+no case names. Each of these was reproduced, fixed in the spike's hop, and now
+decides a verdict that was watched failing.
+
+- *Cancellation before the connection exists.* =curl_easy_perform= does not
+  look at anything until curl calls back: with TCP or the TLS handshake
+  unanswered a cancelled hop ran to its deadline. The hop now drives curl's
+  multi interface in turns of 50 ms and reads the flag and the clock each
+  turn. It costs 3.7 ms of CPU for 2 s of waiting, against 1.0 ms.
+- *Chunked trailers* passed every bound: 16 MB of them after a 5-octet body
+  grew memory by 159 MiB. Capped at 16 KiB. A header field named
+  =HTTP/x: 100= switched the first version of that cap off, because the hop
+  took any line starting =HTTP/= for a status line.
+- *Octets on the wire.* The limit bounds the decompressed body only. An
+  endless chunk extension under a limit of 1,000 let the server send 3.1 GB
+  in 3 s, until the deadline. The hop now counts incoming octets in curl's
+  trace callback and stops at 12 times the limit plus 320 KiB (the worst
+  honest framing measured is 12 octets for one of body). It costs 2 to 4 % on
+  a 1 GB body. *This needs curl 8.7 or later:* curl 8.5.0 hands that callback
+  the body after the chunks are decoded, and the attack is not stopped there
+  (=out/ubuntu-curl-8.5.0/=).
+- *An encoding that was not asked for.* curl decoded a zstd body sent
+  unasked. The hop refuses any =Content-Encoding= it did not ask for before
+  an octet is delivered.
+- *Credentials in the URL* were sent as =Authorization: Basic=. Refused now
+  with curl's own option, before any connection. A =.netrc= in =HOME= is not
+  read.
+- *Interrupts.* A thread unwound while inside curl leaves 2 descriptors and
+  25 to 35 KB each time, and the multi handle cannot then be freed. The hop
+  defers interrupts around every call of curl and takes them between calls:
+  50 threads terminated mid-hop leave nothing.
+- *The environment.* Guix's curl lets =SSL_CERT_FILE= and =SSL_CERT_DIR=
+  override the CA file the program names, and any curl writes TLS secrets to
+  the file =SSLKEYLOGFILE= names. The binding unsets the three before
+  =curl_global_init=, at run time; a probe builds an executable and shows it
+  holds there. On a GnuTLS build, =GNUTLS_SYSTEM_PRIORITY_FILE= and
+  =GNUTLS_DEBUG_LEVEL= are read as the library loads, before any Lisp runs.
+
+Handled correctly without a change: =Alt-Svc=, HSTS, cookies, =Link=, a
+second response on the connection, 401 and 407 challenges (one request,
+nothing replayed), a =Content-Length= with chunking, two differing lengths
+(refused), an offer of HTTP/2, TLS 1.0 and 1.1 (refused), a demand for a
+client certificate.
+
+Not closed:
+
+- *A truncated compressed body is returned as a complete 200.* Half of a
+  gzip body, ended by close or under a =Content-Length= of the half, gave 200
+  with 242,264 of 500,000 octets. curl has no option that reports it. A
+  truncated chunked body and a TLS connection cut without its closing alert
+  are refused.
+- A condition that is not an =error=, or stack exhaustion, inside a callback
+  of the caller's still unwinds through C.
+- Memory for a body is about twice its size (the pieces, then the joined
+  vector).
+- The early size check also holds the compressed size to the limit, so a
+  body that does not compress and is within a few octets of the limit is
+  refused when sent as gzip.
+
+* What the product must do
+
+These follow from the probes. They are conditions of the answer, not
+decisions.
+
+1. Drive the multi interface, not =curl_easy_perform=.
+2. Keep the caller's code out of curl's callbacks: the callbacks record and
+   ask the transfer to stop. Never interrupt a thread that is inside curl,
+   and hold interrupts off around each call.
+3. Set up curl (=curl_global_init=, the environment) when the process
+   starts, never at load time: in a built executable load time is build time.
+4. Name the CA file in every hop. With none, this curl trusts nobody.
+5. Give curl a URL the pure half built from its own parse, with an explicit
+   scheme, and refuse first what curl reads more loosely than a strict
+   parser: =http:/host/=, =host/= with no scheme, a percent-encoded host,
+   =127.1=, =0x7f.1=, a backslash before =@=.
+6. Refuse =::ffff:127.0.0.1= and =0.0.0.0= in the pure half: as chosen
+   addresses both reached a server on loopback.
+7. Hold curl to a minimum release in =make doctor=: 8.7 for the wire bound
+   and for curl's answer to "was a proxy used". The hop ran on 8.5.0 only
+   after it was taught that this answer can be missing.
+8. Treat "unknown option" as success for an option that turns off a feature
+   the build does not have. Read from curl's source, not run: a build without
+   proxy or netrc support answers so for =CURLOPT_PROXY=, =NOPROXY= and
+   =NETRC=, which the spike's hop sets.
+9. Bound the step before the hop too: a resolver of the caller's that never
+   returns is outside the hop's deadline.
+10. Keep the body-limit check in the write callback even where curl checks
+    sizes itself: with curl's check off the callback held alone, and an older
+    curl may not apply its own to decompressed octets.
+
+* For the owner
+
+None of these is decided here.
+
+1. *Which curl, and on which TLS library.* The container's curl is Guix's,
+   on GnuTLS, with the patch that lets the environment override the CA file.
+   The question expects OpenSSL from the Debian base. The release image has
+   neither curl nor OpenSSL's CA bundle today (item 2). Debian's curl for the
+   image's release is 8.14.1. A curl built from pinned source for the
+   container, CI and the image, as SQLite and libargon2 are, would make the
+   three the same; =RECORDED.org= lists the =configure= flags of a build with
+   HTTP and HTTPS only. On OpenSSL the memory bounds of cases 12 and 13 would
+   need a longer run first.
+2. *Where trust anchors come from.* The image's final stage is the bare
+   Debian base: it has no =ca-certificates= and installs no package. The
+   question says "OpenSSL and the CA certificates are expected to come from
+   the pinned Debian base image"; for the certificates that is not so today.
+   ADR 0015 is amended by decision, not by this spike.
+3. *A truncated compressed body* arrives as a complete answer. Whether
+   Akaibu or Shimbun must notice (a feed cut in half parses as malformed; a
+   fetched page may not) is a question for their plans.
+4. *The deadline's tolerance.* Cases 3 and 4 allow one second. A hop whose
+   two deadlines were both made 15 % late still passed case 3 (2.30 s and
+   5.75 s). The measured overshoot is 1 to 2 ms, so a conformance test could
+   hold it much closer.
+
+=QUESTION.org= is left as written. Where it no longer describes the spike: it
+says "easy interface" (the hop drives the multi interface); its "Run" command
+lacks curl (=spikes/fetch-client/env make spike NAME=fetch-client= adds it);
+"Why these candidates" says Drakma runs on cases 1 and 2 only, and "Cases"
+says 1, 2 and 3.
+
+* Drakma
+
+Drakma 2.0.10 on OpenSSL 3.5.7 (cl+ssl), in the container, x86-64. curl there
+is on GnuTLS, so a difference in TLS is not purely a difference of client.
+
+| Case | Result |
+|------+--------|
+| 1 | Meets it with =:real-host=: the connection goes to the chosen address and no name is looked up. It does not report the address connected to, and a host in =*no-proxy-domains*= changes the route. |
+| 2 | Meets it only with =:verify :required=. It accepted a certificate whose alternative name was another host and whose common name was this one (cl+ssl falls back to the common name); libcurl refused it. |
+| 3 | Not by itself. With its own =:connection-timeout= as it comes, the hop was still blocked after 30 s: the hang the predecessor had. With =cl+ssl:*default-unwrap-stream-p*= NIL the timeout ended a silent peer in time, five times of five, but it bounds each read and not the hop: a dripping peer was still blocked after 30 s. Only the caller's =with-deadline= around the whole request ended both in time. |
+
+Output: =out/drakma-*.x86-64.txt=. To run the three probes again, restore
+=drakma=, =puri= and =chipz= with ocicl in a scratch directory and put their
+three directories under =.guix-env/drakma/ocicl/= of the checkout, which git
+ignores; everything else they load is what =ocicl.csv= pins. Without them the
+probes say "not run" and the run still passes.
+
+* Recorded, not decided
+
+=RECORDED.org= holds the four items the question asks to have recorded. In
+short:
+
+- *Configure flags* for HTTP and HTTPS only are listed from curl 8.20.0's
+  sources. None was tried in a build.
+- *Advisories.* Of those curl published in 2025 and 2026, none was judged to
+  affect such a build used as the hop uses it, and one only with another TLS
+  library. These are judgements from the advisories' descriptions.
+- *Sizes*, x86-64, Guix's build: =libcurl.so.4= is 875,400 octets; with all
+  it loads, 23 files and 14.4 MB. A build with HTTP and HTTPS only was not
+  measured, and nothing was measured on arm64.
+- *Guix's curl as is* works for the spike. It differs from an HTTP-only
+  build in its TLS library, the CA patch and the protocols and features it
+  carries.
+- *Versions.* Container: OpenSSL 3.5.7, GnuTLS 3.8.13, nss-certs 3.112.5,
+  curl 8.20.0 (through the spike's =env= only). Image base: =libssl3t64=
+  3.5.10, no curl, no CA certificates.
+
+* How far to trust it
+
+- The review's defects: of 21 planted in the hop, 12 were caught by a verdict
+  at first; after the fixes each of the others it named fails a verdict, but
+  for two that change nothing by themselves (the redirect-protocol
+  restriction while the protocol restriction stands, and one of the two
+  deadlines while the other stands).
+- The foreman planted three more afterwards: the limit 4 KiB too generous
+  and the trailer cap doubled each failed verdict 7; deadlines 15 % late
+  passed (item 4 above).
+- Timings are from a quiet machine and from CI runners; the worst figures of
+  the three environments are within 2 ms of each other for deadlines and 5 ms
+  for cancellation.
+- Not run: arm64 on GnuTLS; the release image; a curl built with the flags
+  of =RECORDED.org=; TLS renegotiation and OCSP; more than 2,000
+  requests.

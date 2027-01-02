@@ -1,0 +1,45 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/trust-env.lisp
+   SPIKE_BREAK: NIL
+   curl: "libcurl/8.20.0 OpenSSL/3.0.13 zlib/1.3"
+
+== no :ca-file
+   :ca-file NIL, no variable set: ((:TLS-FAILURE
+                                    "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)"))
+   what curl says it trusts: ("*   CAfile: /etc/ssl/certs/ca-certificates.crt"
+                              "*   CApath: /etc/ssl/certs")
+   :ca-file NIL, SSL_CERT_FILE names the server's authority: ((:TLS-FAILURE
+                                                               "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)"))
+   the same, raw: ((:TLS-FAILURE
+                    "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)")
+                   :STILL-SET ("SSL_CERT_FILE"))
+
+== another authority in the environment; :ca-file is not the one that signed
+   SSL_CERT_FILE names the authority that signed: ((:TLS-FAILURE
+                                                    "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)"))
+   SSL_CERT_FILE, and a server :ca-file did sign: ((:ANSWER 200))
+   raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
+                                                 "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)")
+                                                :STILL-SET ("SSL_CERT_FILE"))
+   SSL_CERT_DIR names the authority that signed: ((:TLS-FAILURE
+                                                   "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)"))
+   SSL_CERT_DIR, and a server :ca-file did sign: ((:ANSWER 200))
+   raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
+                                                 "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)")
+                                                :STILL-SET ("SSL_CERT_DIR"))
+
+== SSLKEYLOGFILE
+   SSLKEYLOGFILE set: ((:ANSWER 200) :LINES-OF-KEYS-WRITTEN NIL)
+   the same, raw: ((:ANSWER 200) :STILL-SET ("SSLKEYLOGFILE")
+                   :LINES-OF-KEYS-WRITTEN 5)
+
+== observations: variables the binding leaves alone
+   CURL_CA_BUNDLE names the authority that signed, :ca-file does not: ((:TLS-FAILURE
+                                                                        "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)"))
+   GNUTLS_SYSTEM_PRIORITY_FILE names a file that disables TLS 1.2 and 1.3: ((:ANSWER
+                                                                             200))
+   GNUTLS_DEBUG_LEVEL is 9: ((:ANSWER 200) :LINES-GNUTLS-PRINTED 0)
+
+== every name curl and its libraries ask getenv for, from curl_global_init on
+   names: ("SSLKEYLOGFILE")
+VERDICT 2 | pass | only the given anchors count, whatever SSL_CERT_FILE and SSL_CERT_DIR say; with none a private authority is refused; SSLKEYLOGFILE writes nothing
+[exit status 0]

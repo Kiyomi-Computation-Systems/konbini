@@ -1,0 +1,276 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/plain-limit.lisp
+
+== versions and limits
+   curl: "libcurl/8.20.0 GnuTLS/3.8.13 zlib/1.3.1 zstd/1.5.6 libidn2/2.3.8 libpsl/0.21.5 nghttp2/1.69.0 mit-krb5/1.21"
+   the limit: 1048576
+   the limit given to the hop: 1048576
+
+== honest Content-Length, 64 MiB, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Maximum file size exceeded"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 983085
+   VmHWM growth, KiB: 464
+
+== no Content-Length, 64 MiB, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
+   body octets curl delivered: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 3080211
+   VmHWM growth, KiB: 2344
+
+== chunked, 64 MiB, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
+   body octets curl delivered: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 3670574
+   VmHWM growth, KiB: 2260
+
+== honest Content-Length, exactly the limit, early size check on
+   answer, status: 200
+   header lines: 1
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048620
+   VmHWM growth, KiB: 3352
+
+== honest Content-Length, the limit and one, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Maximum file size exceeded"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 524332
+   VmHWM growth, KiB: 48
+
+== no Content-Length, exactly the limit, early size check on
+   answer, status: 200
+   header lines: 0
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048595
+   VmHWM growth, KiB: 3376
+
+== no Content-Length, the limit and one, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
+   body octets curl delivered: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048596
+   VmHWM growth, KiB: 2320
+
+== chunked, exactly the limit, early size check on
+   answer, status: 200
+   header lines: 1
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048772
+   VmHWM growth, KiB: 3292
+
+== chunked, the limit and one, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
+   body octets curl delivered: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048778
+   VmHWM growth, KiB: 2268
+
+== lying: says 1000, sends 64 MiB, early size check on
+   answer, status: 200
+   header lines: 1
+   body octets: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 655401
+   VmHWM growth, KiB: 48
+
+== lying: says 64 MiB, sends 1000, early size check on
+   failure: :TOO-LARGE
+   curl's code: 63
+   curl's message: "Maximum file size exceeded"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 1045
+   VmHWM growth, KiB: 48
+
+== lying: says 500000, sends 1000, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 18
+   curl's message: "end of response with 499000 bytes missing"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1043
+   VmHWM growth, KiB: 48
+
+== honest Content-Length, 64 MiB, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   body octets curl delivered: 1064960
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 3080237
+   VmHWM growth, KiB: 2356
+
+== no Content-Length, 64 MiB, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 16384 bytes"
+   body octets curl delivered: 1064960
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 3080211
+   VmHWM growth, KiB: 2344
+
+== chunked, 64 MiB, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 6018 bytes"
+   body octets curl delivered: 1054594
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 3080669
+   VmHWM growth, KiB: 2268
+
+== honest Content-Length, exactly the limit, early size check off
+   answer, status: 200
+   header lines: 1
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048620
+   VmHWM growth, KiB: 3352
+
+== honest Content-Length, the limit and one, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 2049 bytes"
+   body octets curl delivered: 1048577
+   octets handed to the caller (on-chunk): 1046528
+   octets the server had written (head included): 1048621
+   VmHWM growth, KiB: 2340
+
+== no Content-Length, exactly the limit, early size check off
+   answer, status: 200
+   header lines: 0
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048595
+   VmHWM growth, KiB: 3372
+
+== no Content-Length, the limit and one, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 1 bytes"
+   body octets curl delivered: 1048577
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048596
+   VmHWM growth, KiB: 2340
+
+== chunked, exactly the limit, early size check off
+   answer, status: 200
+   header lines: 1
+   body octets: 1048576
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048772
+   VmHWM growth, KiB: 3284
+
+== chunked, the limit and one, early size check off
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 1 bytes"
+   body octets curl delivered: 1048577
+   octets handed to the caller (on-chunk): 1048576
+   octets the server had written (head included): 1048778
+   VmHWM growth, KiB: 2268
+
+== lying: says 1000, sends 64 MiB, early size check off
+   answer, status: 200
+   header lines: 1
+   body octets: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1114153
+   VmHWM growth, KiB: 48
+
+== lying: says 64 MiB, sends 1000, early size check off
+   failure: :TRANSFER-FAILURE
+   curl's code: 18
+   curl's message: "end of response with 67107864 bytes missing"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1045
+   VmHWM growth, KiB: 48
+
+== lying: says 500000, sends 1000, early size check off
+   failure: :TRANSFER-FAILURE
+   curl's code: 18
+   curl's message: "end of response with 499000 bytes missing"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1043
+   VmHWM growth, KiB: 48
+
+== 10 MiB of header lines, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 56
+   curl's message: "Too large response headers: 307762 > 307200"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 2686976
+   VmHWM growth, KiB: 5692
+
+== 10 MiB of short header lines, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 100
+   curl's message: "Too many response headers, 5000 is max"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 2621440
+   VmHWM growth, KiB: 2012
+
+== one header line of 10 MiB, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 100
+   curl's message: "A value or data field grew larger than allowed"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 524288
+   VmHWM growth, KiB: -200
+
+== 10 MiB of interim 100 responses, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 56
+   curl's message: "Too large response headers: 307223 > 307200"
+   body octets curl delivered: 0
+   octets handed to the caller (on-chunk): 0
+   octets the server had written (head included): 2621440
+   VmHWM growth, KiB: 6192
+
+== 10 MiB of trailer lines after a chunked body, early size check on
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   body octets curl delivered: 5
+   octets handed to the caller (on-chunk): 5
+   octets the server had written (head included): 851968
+   VmHWM growth, KiB: 48
+
+== 16 MB of trailers: 4,000 lines of 4,000 octets, early size check on
+   failure: :TOO-LARGE
+   curl's code: 23
+   curl's message: "more than 16384 octets of trailers"
+   body octets curl delivered: 5
+   octets handed to the caller (on-chunk): 5
+   octets the server had written (head included): 720896
+   VmHWM growth, KiB: 48
+
+== memory for a large body under a large limit, no on-chunk
+   body octets: 300000000
+   VmHWM growth, KiB: 587976
+   the growth for an octet of body: "2.01"
+   where it goes: "once as it arrives, in segments, and once in the vector that is returned"
+VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit
+[exit status 0]
