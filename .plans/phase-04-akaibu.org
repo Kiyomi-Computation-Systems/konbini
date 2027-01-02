@@ -4,8 +4,9 @@
 * Status
 
 *Approved by the owner on 2027-01-01*, with the ten decisions under
-"Decided with the plan's approval". Stage B is provisional until spike 7
-reports. Written on 2027-01-01 from five read-only
+"Decided with the plan's approval"; decision 5 of them was corrected by
+the owner on 2027-01-01 and is open. Stage B is provisional until spike 7
+reports and the client is chosen. Written on 2027-01-01 from five read-only
 planning reports, which are kept beside it in =.plans/phase-04-inputs/= and
 hold the citations and the worked examples this plan points to:
 
@@ -55,13 +56,17 @@ These are fixed inputs. Each becomes a ledger row in WP44.
    the public =POST /imports=. The owner supplies a real legacy database
    and an export as references. Neither is ever committed; fixtures are
    synthetic.
-5. The HTTP client under =konbini.lib.fetch= is expected to be libcurl
-   through CFFI, subject to spike 7 (=spikes/fetch-client/QUESTION.org=).
-   A native library in the image is acceptable.
+5. The HTTP client under =konbini.lib.fetch= is chosen by the owner from
+   spike 7's comparison of libcurl, Dexador and Drakma
+   (=spikes/fetch-client/QUESTION.org=). *Corrected on 2027-01-01, by the
+   owner:* this item said the client "is expected to be libcurl through
+   CFFI" and that a native library in the image is acceptable. The owner had
+   not chosen libcurl; the item is open until the comparison is in.
 6. Native library updates: curl is built from pinned source with a
    checksum, as SQLite and libargon2 are, with HTTP and HTTPS only; OpenSSL
    and the CA certificates come from the pinned base image; a weekly CI job
-   compares every pin with upstream and opens an issue.
+   compares every pin with upstream and opens an issue. The part about
+   curl holds only if libcurl is the client chosen under decision 5.
 7. Akaibu is the next service, before Tenki.
 
 * What already exists
@@ -274,8 +279,9 @@ question says slice B is planned in detail only then, and slice B's
 checkpoint at WP72 confirms or replans it. WP73 to WP75 need no HTTP
 client and may start during slice A, once decisions 25 and 27 are made;
 the transport argument that WP74 fixes is confirmed against the spike's
-result. WP76 and WP77 wait for the result. If libcurl fails the spike,
-those two are planned again; the rest stands.
+result. WP76 and WP77 wait for the result and for the owner's choice of client
+(decision 5, corrected on 2027-01-01). They are written for libcurl; with
+another client those two are planned again, and the rest stands.
 
 | WP | Package | Transitions | First failing test; deliberate defect | Input | Size |
 |----+---------+-------------+---------------------------------------+-------+------|

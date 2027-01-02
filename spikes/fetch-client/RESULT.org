@@ -8,6 +8,17 @@ run; =GUIDE.org= says how. No product code, ADR or plan text was changed, and
 =ocicl.csv= is as it was: Drakma was restored outside it for three probes and
 is deleted again.
 
+* Correction, 2027-01-01
+
+This result answers the question as =QUESTION.org= first put it: can libcurl
+do it, and if not, can Drakma. That was not what the owner asked. The owner
+asked for libcurl, Dexador and Drakma to be tested to see which is the most
+suitable, and has chosen none. What follows is the evidence for libcurl on
+all fourteen cases and for Drakma on three; Dexador was not run. "Drakma is
+not needed as a fallback" below is a conclusion under the first question and
+is not a choice of client. The comparison of the three follows in a later
+change to this file.
+
 * Answer
 
 *libcurl meets every case.* With curl 8.20.0, called through CFFI, a hop can
