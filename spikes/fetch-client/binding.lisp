@@ -285,7 +285,14 @@ copies, or NIL for a null pointer. Signals CURL-ERROR when curl refuses it."
 (defun connection-count (handle)
   "How many connections the transfer has opened."
   (info-long handle #x20001A))
-(defun used-proxy? (handle) (plusp (info-long handle #x200042)))
+(defun used-proxy? (handle)
+  "True or false, or :UNKNOWN from a curl older than 8.7.0, which cannot say
+(CURLINFO_USED_PROXY is of that release; an older curl answers code 48)."
+  (cffi:with-foreign-object (result :long)
+    (let ((code (%getinfo handle #x200042 result)))
+      (cond ((= code 48) :unknown)
+            (t (check-code "curl_easy_getinfo" code)
+               (plusp (cffi:mem-ref result :long)))))))
 
 ;;; Octets
 

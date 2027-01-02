@@ -67,7 +67,9 @@ the recording proxy."
            (= 200 (answer-status outcome))
            (equal address (answer-address outcome))
            (eql port (answer-port outcome))
-           (not (answer-used-proxy? outcome))
+           ;; :UNKNOWN from a curl older than 8.7.0: the proxy's own count
+           ;; of connections, below, is then the evidence alone.
+           (member (answer-used-proxy? outcome) (quote (nil :unknown)))
            (zerop connections)))))
 
 (section "the environment")
