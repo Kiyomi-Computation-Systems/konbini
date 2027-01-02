@@ -8,16 +8,26 @@ run; =GUIDE.org= says how. No product code, ADR or plan text was changed, and
 =ocicl.csv= is as it was: Drakma was restored outside it for three probes and
 is deleted again.
 
-* Correction, 2027-01-01
+* Correction, 2027-01-01, and the comparison
 
-This result answers the question as =QUESTION.org= first put it: can libcurl
+This file answers the question as =QUESTION.org= first put it: can libcurl
 do it, and if not, can Drakma. That was not what the owner asked. The owner
 asked for libcurl, Dexador and Drakma to be tested to see which is the most
-suitable, and has chosen none. What follows is the evidence for libcurl on
-all fourteen cases and for Drakma on three; Dexador was not run. "Drakma is
-not needed as a fallback" below is a conclusion under the first question and
-is not a choice of client. The comparison of the three follows in a later
-change to this file.
+suitable, and has chosen none.
+
+*The comparison of the three is =COMPARISON.org=*, run on 2027-01-01 and
+2027-01-02. It is the result of this spike as the owner asked it, and it
+chooses no client. What follows here is the first run: the evidence for
+libcurl on all fourteen cases and for Drakma on three. Read it with these
+changes:
+
+- "libcurl meets every case" and "Drakma is not needed as a fallback" below
+  are conclusions under the first question, not a choice of client.
+- The comparison added parts to the probes. libcurl, on GnuTLS, fails one of
+  them: it accepts a certificate with no alternative name by its common
+  name. The pass for case 2 below is from before that part existed.
+- The files =out/*.x86-64.txt= were written again by the comparison's runs,
+  so a figure quoted below can differ a little from the file.
 
 * Answer
 
@@ -114,7 +124,7 @@ Both are bounds on =malloc='s growth, set from the container's figures.
 |---------+-----------+--------------+---------------|
 | Case 13, 400 TLS requests, growth from the first pause to the last, octets | 3,956 | 34,966 | 48,554 |
 | Case 13, the same, from before the workers to after they ended | 184 | 579 | 744 |
-| Case 12, after 50 threads interrupted by SIGINT mid-hop (bound: 4,096) | 972 | 4,702 | 4,702 |
+| Case 12, after one hop ended by a SIGINT (bound: 4,096) | 972 | 4,702 | 4,702 |
 | Descriptors and handles left, both cases | 0 | 0 | 0 |
 
 The spike did not find what holds the memory. The second row says it is

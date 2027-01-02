@@ -13,7 +13,7 @@ a test of libcurl, Dexador and Drakma to see which is the most suitable; no
 client is chosen. The question and the sentences below are corrected to
 that. The first run of the spike followed the earlier text: libcurl on all
 fourteen cases, Drakma on three, Dexador on none. The comparison on all
-three is run after this correction.
+three was then run: =COMPARISON.org=.
 
 * Question
 

@@ -1,0 +1,27 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/lisp-environment.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== no variable set
+   the client's default proxy: NIL
+   answered, with no word about a proxy: "direct"
+   answered, with :PROXY NIL: "direct"
+   connections at the server, at the proxy: (2 0)
+
+== HTTP_PROXY
+   the client's default proxy: "http://127.0.0.4:33731"
+   answered, with no word about a proxy: "by the proxy"
+   answered, with :PROXY NIL: "direct"
+   connections at the server, at the proxy: (1 1)
+
+== HTTPS_PROXY
+   the client's default proxy: "http://127.0.0.4:33731"
+   answered, with no word about a proxy: "by the proxy"
+   answered, with :PROXY NIL: "direct"
+   connections at the server, at the proxy: (1 1)
+
+== http_proxy, https_proxy, ALL_PROXY and all_proxy
+   the client's default proxy: NIL
+   answered, with no word about a proxy: "direct"
+   answered, with :PROXY NIL: "direct"
+   connections at the server, at the proxy: (2 0)
+[exit status 0]

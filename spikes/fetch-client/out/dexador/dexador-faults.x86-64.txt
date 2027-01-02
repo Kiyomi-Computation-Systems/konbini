@@ -15,13 +15,13 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
  2. a read timeout of 2 s, and a TLS peer that is silent after the handshake
    silent over TLS, Dexador alone: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB
-                                    11420)
+                                    11416)
    silent over TLS, the adapter: ((:DEADLINE "the deadline passed") :SECONDS
-                                  2.01 :PEAK-GREW-KIB 332)
+                                  2.01 :PEAK-GREW-KIB 336)
    the same over plain HTTP, Dexador alone: ((:ERROR SB-SYS:IO-TIMEOUT)
-                                             :SECONDS 2.01 :PEAK-GREW-KIB 32)
+                                             :SECONDS 2.0 :PEAK-GREW-KIB 28)
    the same over plain HTTP, the adapter: ((:DEADLINE "the deadline passed")
-                                           :SECONDS 2.01 :PEAK-GREW-KIB 72)
+                                           :SECONDS 2.0 :PEAK-GREW-KIB 72)
 
  3. a body ended by the close of the connection, 5,000 octets
    octets of the body, Dexador alone: FAST-HTTP.ERROR:INVALID-VERSION
@@ -34,8 +34,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
  4. the size: 256 MiB of text, in gzip, for a caller that wants 1 MiB
    a bomb, Dexador alone: ((:ANSWER 200 (SIMPLE-ARRAY CHARACTER (268435456)))
-                           :SECONDS 2.6 :PEAK-GREW-KIB 1312112)
-   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.01 :PEAK-GREW-KIB 2696)
+                           :SECONDS 3.68 :PEAK-GREW-KIB 1312080)
+   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.02 :PEAK-GREW-KIB 2696)
 
 == Current's version
    systems: ("dexador-20261227-46ab208" "cl-cookie-20261221-f0697e6"
@@ -51,11 +51,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
  2. a read timeout of 2 s, and a TLS peer that is silent after the handshake
    silent over TLS, Dexador alone: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB
-                                    11480)
+                                    11416)
    silent over TLS, the adapter: ((:DEADLINE "the deadline passed") :SECONDS
-                                  2.0 :PEAK-GREW-KIB 220)
+                                  2.01 :PEAK-GREW-KIB 220)
    the same over plain HTTP, Dexador alone: ((:ERROR SB-SYS:IO-TIMEOUT)
-                                             :SECONDS 2.0 :PEAK-GREW-KIB 40)
+                                             :SECONDS 2.01 :PEAK-GREW-KIB 40)
    the same over plain HTTP, the adapter: ((:DEADLINE "the deadline passed")
                                            :SECONDS 2.0 :PEAK-GREW-KIB 72)
 
@@ -65,7 +65,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                     (SIMPLE-ARRAY CHARACTER (5000)))
                                    :SECONDS 0.0 :PEAK-GREW-KIB 76)
    ended by close, the adapter: ((:ANSWER 200 :OCTETS 5000) :SECONDS 0.0
-                                 :PEAK-GREW-KIB 112)
+                                 :PEAK-GREW-KIB 108)
    a body of three short lines, Dexador alone: "one
 two
 three
@@ -74,6 +74,6 @@ three
 
  4. the size: 256 MiB of text, in gzip, for a caller that wants 1 MiB
    a bomb, Dexador alone: ((:ANSWER 200 (SIMPLE-ARRAY CHARACTER (268435456)))
-                           :SECONDS 2.56 :PEAK-GREW-KIB 1312004)
-   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.01 :PEAK-GREW-KIB 3452)
+                           :SECONDS 3.03 :PEAK-GREW-KIB 1312004)
+   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.03 :PEAK-GREW-KIB 3452)
 [exit status 0]

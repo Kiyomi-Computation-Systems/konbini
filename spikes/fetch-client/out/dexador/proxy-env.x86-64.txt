@@ -3,12 +3,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == the environment
    SPIKE_BREAK: ""
-   C getenv before the hops: (("http_proxy" "http://127.0.0.4:46747")
-                              ("https_proxy" "http://127.0.0.4:46747")
-                              ("HTTP_PROXY" "http://127.0.0.4:46747")
-                              ("HTTPS_PROXY" "http://127.0.0.4:46747")
-                              ("ALL_PROXY" "http://127.0.0.4:46747")
-                              ("all_proxy" "http://127.0.0.4:46747")
+   C getenv before the hops: (("http_proxy" "http://127.0.0.4:41609")
+                              ("https_proxy" "http://127.0.0.4:41609")
+                              ("HTTP_PROXY" "http://127.0.0.4:41609")
+                              ("HTTPS_PROXY" "http://127.0.0.4:41609")
+                              ("ALL_PROXY" "http://127.0.0.4:41609")
+                              ("all_proxy" "http://127.0.0.4:41609")
                               ("NO_PROXY" "unrelated.invalid")
                               ("no_proxy" "unrelated.invalid"))
 
@@ -16,7 +16,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-length" . "6"))
    body octets: 6
-   connected to: ("127.0.0.2" 44487)
+   connected to: ("127.0.0.2" 33171)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL
@@ -25,7 +25,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-type" . "text/html"))
    body octets: 5591
-   connected to: ("127.0.0.2" 34651)
+   connected to: ("127.0.0.2" 45903)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL

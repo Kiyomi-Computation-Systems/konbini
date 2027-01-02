@@ -13,16 +13,16 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
    octets the server had written (head included): 2621485
-   VmHWM growth, KiB: 6020
+   VmHWM growth, KiB: 6008
 
 == no Content-Length, 64 MiB, early size check on
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
-   body octets curl delivered: 1050624
-   octets handed to the caller (on-chunk): 1037313
-   octets the server had written (head included): 3604499
-   VmHWM growth, KiB: 2612
+   body octets curl delivered: 1052672
+   octets handed to the caller (on-chunk): 1036289
+   octets the server had written (head included): 3670035
+   VmHWM growth, KiB: 2640
 
 == chunked, 64 MiB, early size check on
    failure: :TOO-LARGE
@@ -30,7 +30,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    body octets curl delivered: 1048577
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 2884034
+   octets the server had written (head included): 3670574
    VmHWM growth, KiB: 6684
 
 == honest Content-Length, exactly the limit, early size check on
@@ -39,7 +39,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048620
-   VmHWM growth, KiB: 4504
+   VmHWM growth, KiB: 4516
 
 == honest Content-Length, the limit and one, early size check on
    failure: :TOO-LARGE
@@ -47,8 +47,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Length is more than the limit"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 786476
-   VmHWM growth, KiB: 92
+   octets the server had written (head included): 917548
+   VmHWM growth, KiB: 80
 
 == no Content-Length, exactly the limit, early size check on
    answer, status: 200
@@ -56,16 +56,16 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048595
-   VmHWM growth, KiB: 3404
+   VmHWM growth, KiB: 3448
 
 == no Content-Length, the limit and one, early size check on
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1037313
+   octets handed to the caller (on-chunk): 1042433
    octets the server had written (head included): 1048596
-   VmHWM growth, KiB: 2360
+   VmHWM growth, KiB: 2396
 
 == chunked, exactly the limit, early size check on
    answer, status: 200
@@ -89,8 +89,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    header lines: 1
    body octets: 1000
    octets handed to the caller (on-chunk): 1000
-   octets the server had written (head included): 983081
-   VmHWM growth, KiB: 96
+   octets the server had written (head included): 1572905
+   VmHWM growth, KiB: 100
 
 == lying: says 64 MiB, sends 1000, early size check on
    failure: :TOO-LARGE
@@ -110,23 +110,32 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    octets the server had written (head included): 1043
    VmHWM growth, KiB: 88
 
+== lying: says 1001, sends 1000, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: NIL
+   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D10353}>"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
+   VmHWM growth, KiB: 88
+
 == honest Content-Length, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
-   body octets curl delivered: 1050624
-   octets handed to the caller (on-chunk): 1037313
-   octets the server had written (head included): 2818093
-   VmHWM growth, KiB: 2368
+   body octets curl delivered: 1055744
+   octets handed to the caller (on-chunk): 1039361
+   octets the server had written (head included): 3538989
+   VmHWM growth, KiB: 2400
 
 == no Content-Length, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
-   body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 2949139
-   VmHWM growth, KiB: 2420
+   body octets curl delivered: 1050624
+   octets handed to the caller (on-chunk): 1037313
+   octets the server had written (head included): 3604499
+   VmHWM growth, KiB: 2360
 
 == chunked, 64 MiB, early size check off
    failure: :TOO-LARGE
@@ -134,7 +143,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    body octets curl delivered: 1048577
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 3146214
+   octets the server had written (head included): 2949579
    VmHWM growth, KiB: 2504
 
 == honest Content-Length, exactly the limit, early size check off
@@ -143,16 +152,16 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048620
-   VmHWM growth, KiB: 3412
+   VmHWM growth, KiB: 3428
 
 == honest Content-Length, the limit and one, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1037313
+   octets handed to the caller (on-chunk): 1044481
    octets the server had written (head included): 1048621
-   VmHWM growth, KiB: 2368
+   VmHWM growth, KiB: 2416
 
 == no Content-Length, exactly the limit, early size check off
    answer, status: 200
@@ -160,16 +169,16 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048595
-   VmHWM growth, KiB: 3412
+   VmHWM growth, KiB: 3428
 
 == no Content-Length, the limit and one, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1037313
+   octets handed to the caller (on-chunk): 1047553
    octets the server had written (head included): 1048596
-   VmHWM growth, KiB: 2360
+   VmHWM growth, KiB: 2408
 
 == chunked, exactly the limit, early size check off
    answer, status: 200
@@ -193,13 +202,13 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    header lines: 1
    body octets: 1000
    octets handed to the caller (on-chunk): 1000
-   octets the server had written (head included): 655401
-   VmHWM growth, KiB: 96
+   octets the server had written (head included): 1835049
+   VmHWM growth, KiB: 100
 
 == lying: says 64 MiB, sends 1000, early size check off
    failure: :TRANSFER-FAILURE
    curl's code: NIL
-   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D10353}>"
+   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D00353}>"
    body octets curl delivered: 1000
    octets handed to the caller (on-chunk): 1000
    octets the server had written (head included): 1045
@@ -208,10 +217,19 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 == lying: says 500000, sends 1000, early size check off
    failure: :TRANSFER-FAILURE
    curl's code: NIL
-   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D00353}>"
+   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D10353}>"
    body octets curl delivered: 1000
    octets handed to the caller (on-chunk): 1000
    octets the server had written (head included): 1043
+   VmHWM growth, KiB: 88
+
+== lying: says 1001, sends 1000, early size check off
+   failure: :TRANSFER-FAILURE
+   curl's code: NIL
+   curl's message: "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D00353}>"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
    VmHWM growth, KiB: 88
 
 == 10 MiB of header lines, early size check on
@@ -220,7 +238,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "more than 307200 octets of heads"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 2686976
+   octets the server had written (head included): 2621440
    VmHWM growth, KiB: 7412
 
 == 10 MiB of short header lines, early size check on
@@ -247,7 +265,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "more than 20 interim heads"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 589824
+   octets the server had written (head included): 393216
    VmHWM growth, KiB: 104
 
 == 10 MiB of trailer lines after a chunked body, early size check on
@@ -256,7 +274,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "more than 16384 octets of trailers"
    body octets curl delivered: 5
    octets handed to the caller (on-chunk): 5
-   octets the server had written (head included): 2686976
+   octets the server had written (head included): 2621440
    VmHWM growth, KiB: 544
 
 == 16 MB of trailers: 4,000 lines of 4,000 octets, early size check on
@@ -265,13 +283,13 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "more than 16384 octets of trailers"
    body octets curl delivered: 5
    octets handed to the caller (on-chunk): 5
-   octets the server had written (head included): 2686976
+   octets the server had written (head included): 2621440
    VmHWM growth, KiB: 504
 
 == memory for a large body under a large limit, no on-chunk
    body octets: 300000000
-   VmHWM growth, KiB: 588348
+   VmHWM growth, KiB: 588368
    the growth for an octet of body: "2.01"
    where it goes: "once as it arrives, in segments, and once in the vector that is returned"
-VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit
+VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit; a body shorter than its Content-Length is refused
 [exit status 0]

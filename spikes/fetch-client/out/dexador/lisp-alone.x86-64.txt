@@ -10,42 +10,42 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    a name no resolver knows, the address given apart, limit 2 s: (:TRANSFER-FAILURE
                                                                   "name-service-error: Name service error in \"getaddrinfo\": -11 (System error)"
                                                                   :OCTETS 0
-                                                                  :SECONDS 0.11
+                                                                  :SECONDS 0.04
                                                                   :PEAK-GREW-KIB
-                                                                  604)
+                                                                  608)
    connections at the address: 0
 
 == case 2: the certificate
-   a certificate for the name: (:ANSWER 200 :OCTETS 5591 :SECONDS 0.04
-                                :PEAK-GREW-KIB 23364)
+   a certificate for the name: (:ANSWER 200 :OCTETS 5591 :SECONDS 0.05
+                                :PEAK-GREW-KIB 23356)
    a certificate for another name: (:TRANSFER-FAILURE
                                     "unable-to-match-common-name: Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
-                                    :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 1076)
+                                    :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 1072)
 
 == case 3: silent after the handshake, its own limit 2 s
    silent TLS peer: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB 192)
 
 == case 2 again: a certificate that nobody trusted signed
    the right name, another authority: (:TRANSFER-FAILURE
-                                       "ssl-error-ssl: A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X742A201AFCF0) (SSL_get_error: 1). ERR_print_errors(): C026BA252A740"
+                                       "ssl-error-ssl: A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X7ECA301AFCF0) (SSL_get_error: 1). ERR_print_errors(): C0E69A34CA7E0"
                                        :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB
                                        140)
 
 == case 4: silent or dripping, its own limit 2 s
    silent after accept: (:TRANSFER-FAILURE
-                         "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:57602, peer: 127.0.0.1:46487\" {1200D005C3}>."
-                         :OCTETS 0 :SECONDS 2.0 :PEAK-GREW-KIB 40)
+                         "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:54588, peer: 127.0.0.1:33043\" {1200D005C3}>."
+                         :OCTETS 0 :SECONDS 2.01 :PEAK-GREW-KIB 40)
    a head that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
                                            :PEAK-GREW-KIB 36)
    a body that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
                                            :PEAK-GREW-KIB 1156)
 
 == case 5: a body ended by close
-   200,000 octets: (:ANSWER 200 :OCTETS 200000 :SECONDS 0.01 :PEAK-GREW-KIB 436)
+   200,000 octets: (:ANSWER 200 :OCTETS 200000 :SECONDS 0.02 :PEAK-GREW-KIB 436)
 
 == case 6: a bomb of 1 GiB in gzip, read in pieces of 16 KiB to 1 MiB
    Content-Encoding: gzip: (:TOO-LARGE NIL :OCTETS 1064960 :SECONDS 0.02
-                            :PEAK-GREW-KIB 3748)
+                            :PEAK-GREW-KIB 3744)
    a coding not asked for: (:ANSWER 200 :OCTETS 2 :SECONDS 0.01 :PEAK-GREW-KIB
                             20)
 
@@ -58,37 +58,37 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                    "end-of-file: end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {1200D1CC03}>"
                                    :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 40)
    a chunk that says 400 MB: (:TRANSFER-FAILURE
-                              "end-of-file: end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-CHUNKED-STREAM {1202360E43}>"
+                              "end-of-file: end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-CHUNKED-STREAM {1202360E03}>"
                               :OCTETS 0 :SECONDS 0.02 :PEAK-GREW-KIB 4012)
    a head without end, 64 MB: (:TRANSFER-FAILURE
                                "header-overflow: HEADER-OVERFLOW: too many header bytes seen; overflow detected"
-                               :OCTETS 0 :SECONDS 0.63 :PEAK-GREW-KIB 187572)
+                               :OCTETS 0 :SECONDS 0.78 :PEAK-GREW-KIB 187572)
 
 == case 8: a redirect
    302 to a name: (:ANSWER 302 :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 40)
 
 == case 9: schemes
    file: (:TRANSFER-FAILURE
-          "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:42260, peer: 127.0.0.1:37391\" {1200D10603}>:
+          "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47948, peer: 127.0.0.1:34211\" {1200D10603}>:
                        C"
           :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 44)
    ftp: (:TRANSFER-FAILURE
-         "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:42274, peer: 127.0.0.1:37391\" {1200D30613}>:
+         "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47958, peer: 127.0.0.1:34211\" {1200D30613}>:
                        C"
          :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 44)
    gopher: (:TRANSFER-FAILURE
-            "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:42278, peer: 127.0.0.1:37391\" {1200D18603}>:
+            "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47960, peer: 127.0.0.1:34211\" {1200D18603}>:
                        C"
             :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 44)
    dict: (:TRANSFER-FAILURE
-          "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:59364, peer: 127.0.0.1:37391\" {1200D28603}>:
+          "simple-stream-error: couldn't read from #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47974, peer: 127.0.0.1:34211\" {1200D28603}>:
                        C"
           :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 44)
    connections: 4
 
 == userinfo
-   user:word@: (:ANSWER 200 :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 40)
-   what was sent: ("HEADER 1 Host: 127.0.0.1:37413")
+   user:word@: (:ANSWER 200 :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 44)
+   what was sent: ("HEADER 1 Host: 127.0.0.1:33145")
 
 == interim responses
    103, then 200: (:ANSWER 103 :OCTETS 40 :SECONDS 0.01 :PEAK-GREW-KIB 40)

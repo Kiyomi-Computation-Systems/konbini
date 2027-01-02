@@ -4,7 +4,8 @@
 ;;;; for a chunk as it is announced (Chunga does: FL-APP-11), can be made to take all
 ;;;; the memory there is. Passes when each ends the hop with little memory used, and
 ;;;; when a small honest response with an extension on every chunk comes back whole and
-;;;; soon.
+;;;; soon, with as little memory: Chunga, given the extensions, keeps them all, and copies
+;;;; the list of them at every chunk.
 ;;;;
 ;;;; It gives a verdict on case 7, whose limit would otherwise not hold. It was written
 ;;;; for the comparison and runs for all three clients.
@@ -15,11 +16,12 @@
 ;;;; SPIKE_BREAK, for a client in Lisp:
 ;;;;   any-chunk  a chunk of any size is passed on
 ;;;;   any-head   a head of any size is
+;;;;   extensions  the extensions of chunks are passed on
 
 (in-package #:fetch-client)
 
 (defparameter *break* (uiop:getenv "SPIKE_BREAK"))
-(when (member *break* '("any-chunk" "any-head") :test #'equal)
+(when (member *break* '("any-chunk" "any-head" "extensions") :test #'equal)
   (setf *spoiled* (list (intern (string-upcase *break*) :keyword))))
 
 (defparameter *growth-bound* (* 8 1024) "KiB the peak may grow by, as in trailers.lisp.")
@@ -39,8 +41,9 @@ taken from the Lisp heap."
     (let ((before (reset-peak-memory!))
           (consed-before (sb-ext:get-bytes-consed)))
       (multiple-value-bind (outcome seconds)
-          (timed (fetch-one-hop "http://site.test/" (server-address server) (server-port server)
-                                :deadline deadline))
+          (timed (handler-bind ((warning #'muffle-warning)) ; Chunga's, one a chunk
+                   (fetch-one-hop "http://site.test/" (server-address server)
+                                  (server-port server) :deadline deadline)))
         (let ((growth (- (peak-memory) before))
               (consed (- (sb-ext:get-bytes-consed) consed-before)))
           (observe "ending"
@@ -63,7 +66,7 @@ taken from the Lisp heap."
 
 (defun whole? ()
   "20,000 chunks of one octet, each with an extension."
-  (multiple-value-bind (outcome growth seconds)
+  (multiple-value-bind (outcome growth seconds consed)
       (fetch-measured "honest: an extension on each of 20,000 chunks"
                       `((:send-file ,(namestring
                                       (write-octets-file!
@@ -74,8 +77,8 @@ taken from the Lisp heap."
                                            (write-string (crlf "x") stream))
                                          (write-string (crlf "0") stream)
                                          (write-string (crlf "") stream)))))))
-    (declare (ignore growth))
-    (and (answer-p outcome) (= 20000 (answer-octets outcome)) (< seconds 2))))
+    (and (answer-p outcome) (= 20000 (answer-octets outcome)) (< seconds 2)
+         (<= growth *growth-bound*) (<= consed *consed-bound*))))
 
 (observe "SPIKE_BREAK" *break*)
 
@@ -150,4 +153,4 @@ taken from the Lisp heap."
            (if failed
                (format nil "not stopped, or with more than ~D KiB or ~D from the Lisp heap, or not whole: ~{~A~^, ~}"
                        *growth-bound* (round *consed-bound* 1024) failed)
-               "a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on every chunk is no hindrance")))
+               "a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on each of 20,000 chunks costs no more, and the body comes whole")))

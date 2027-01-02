@@ -7,9 +7,9 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36903)
+   connected to: ("127.0.0.1" 44203)
    used a proxy: NIL
-   deadline 2 s, run 1: (:SECONDS 2.000982d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 1: (:SECONDS 2.001372d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
    failure: :DEADLINE
@@ -17,23 +17,23 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36903)
+   connected to: ("127.0.0.1" 44203)
    used a proxy: NIL
-   deadline 2 s, run 2: (:SECONDS 2.00093d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 2: (:SECONDS 2.000929d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 3: (:SECONDS 2.001383d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 3: (:SECONDS 2.001212d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 4: (:SECONDS 2.000426d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 4: (:SECONDS 2.000765d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 5: (:SECONDS 2.000664d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 5: (:SECONDS 2.001292d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, all five times: (2.000982d0 2.00093d0 2.001383d0 2.000426d0
-                                  2.000664d0)
-   deadline 5 s, run 1: (:SECONDS 5.000558d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, all five times: (2.001372d0 2.000929d0 2.001212d0 2.000765d0
+                                  2.001292d0)
+   deadline 5 s, run 1: (:SECONDS 5.000918d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
    failure: :DEADLINE
@@ -41,22 +41,38 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36903)
+   connected to: ("127.0.0.1" 44203)
    used a proxy: NIL
-   deadline 5 s, run 2: (:SECONDS 5.00109d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 2: (:SECONDS 5.000526d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 3: (:SECONDS 5.000992d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 3: (:SECONDS 5.000771d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 4: (:SECONDS 5.001376d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 4: (:SECONDS 5.000899d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 5: (:SECONDS 5.000671d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 5: (:SECONDS 5.000277d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, all five times: (5.000558d0 5.00109d0 5.000992d0 5.001376d0
-                                  5.000671d0)
+   deadline 5 s, all five times: (5.000918d0 5.000526d0 5.000771d0 5.000899d0
+                                  5.000277d0)
+
+== silent in the middle of a body
+   ended by a Content-Length, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS
+                                             2.001358d0)
+   ended by a Content-Length, cancelled: (:OUTCOME :CANCELLED :SECONDS
+                                          0.001198d0)
+   ended by chunks, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.000675d0)
+   ended by chunks, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.001071d0)
+   ended by the close, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.000852d0)
+   ended by the close, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.001036d0)
+
+== over, and the connection left open
+   a whole body with a Content-Length: (:OUTCOME :ANSWER :SECONDS 0.322539d0)
+   a whole body in chunks: (:OUTCOME :ANSWER :SECONDS 0.322682d0)
+   a body without a length, past the limit of 10: (:OUTCOME :TOO-LARGE :SECONDS
+                                                   0.322637d0)
    requests the server decrypted (warm-up and runs): 11
-VERDICT 3 | pass | worst of 5: 2.001 s at a 2 s deadline (ok), 5.001 s at 5 s (ok); 11 of 11 handshakes completed
+VERDICT 3 | pass | worst of 5: 2.001 s at a 2 s deadline (ok), 5.001 s at 5 s (ok); 11 of 11 handshakes completed; silent in a body, by the deadline and when cancelled, and silent after it: ended in time
 [exit status 0]

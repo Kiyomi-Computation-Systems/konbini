@@ -13,16 +13,16 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
    octets the server had written (head included): 2621485
-   VmHWM growth, KiB: 21536
+   VmHWM growth, KiB: 21584
 
 == no Content-Length, 64 MiB, early size check on
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
-   body octets curl delivered: 1050624
-   octets handed to the caller (on-chunk): 1037313
-   octets the server had written (head included): 3604499
-   VmHWM growth, KiB: 5152
+   body octets curl delivered: 1051648
+   octets handed to the caller (on-chunk): 1038337
+   octets the server had written (head included): 3080211
+   VmHWM growth, KiB: 5164
 
 == chunked, 64 MiB, early size check on
    failure: :TOO-LARGE
@@ -30,8 +30,8 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    body octets curl delivered: 1048577
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 3015124
-   VmHWM growth, KiB: 5480
+   octets the server had written (head included): 3277304
+   VmHWM growth, KiB: 5484
 
 == honest Content-Length, exactly the limit, early size check on
    answer, status: 200
@@ -39,7 +39,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048620
-   VmHWM growth, KiB: 3520
+   VmHWM growth, KiB: 3484
 
 == honest Content-Length, the limit and one, early size check on
    failure: :TOO-LARGE
@@ -47,8 +47,8 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Length is more than the limit"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 917548
-   VmHWM growth, KiB: 92
+   octets the server had written (head included): 720940
+   VmHWM growth, KiB: 80
 
 == no Content-Length, exactly the limit, early size check on
    answer, status: 200
@@ -56,16 +56,16 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048595
-   VmHWM growth, KiB: 3404
+   VmHWM growth, KiB: 3420
 
 == no Content-Length, the limit and one, early size check on
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1034753
+   octets handed to the caller (on-chunk): 1037313
    octets the server had written (head included): 1048596
-   VmHWM growth, KiB: 2352
+   VmHWM growth, KiB: 2360
 
 == chunked, exactly the limit, early size check on
    answer, status: 200
@@ -110,23 +110,32 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    octets the server had written (head included): 1043
    VmHWM growth, KiB: 88
 
+== lying: says 1001, sends 1000, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: NIL
+   curl's message: "the body ended after 1000 of 1001 octets"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
+   VmHWM growth, KiB: 88
+
 == honest Content-Length, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1050624
    octets handed to the caller (on-chunk): 1037313
-   octets the server had written (head included): 2883629
+   octets the server had written (head included): 2752557
    VmHWM growth, KiB: 2360
 
 == no Content-Length, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: NIL
-   body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 2883603
-   VmHWM growth, KiB: 2412
+   body octets curl delivered: 1050624
+   octets handed to the caller (on-chunk): 1037313
+   octets the server had written (head included): 2752531
+   VmHWM growth, KiB: 2360
 
 == chunked, 64 MiB, early size check off
    failure: :TOO-LARGE
@@ -134,7 +143,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    body octets curl delivered: 1048577
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 3408394
+   octets the server had written (head included): 3277304
    VmHWM growth, KiB: 2496
 
 == honest Content-Length, exactly the limit, early size check off
@@ -150,9 +159,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's code: NIL
    curl's message: NIL
    body octets curl delivered: 1048577
-   octets handed to the caller (on-chunk): 1034753
+   octets handed to the caller (on-chunk): 1037313
    octets the server had written (head included): 1048621
-   VmHWM growth, KiB: 2352
+   VmHWM growth, KiB: 2360
 
 == no Content-Length, exactly the limit, early size check off
    answer, status: 200
@@ -160,7 +169,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048595
-   VmHWM growth, KiB: 3396
+   VmHWM growth, KiB: 3404
 
 == no Content-Length, the limit and one, early size check off
    failure: :TOO-LARGE
@@ -193,7 +202,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    header lines: 1
    body octets: 1000
    octets handed to the caller (on-chunk): 1000
-   octets the server had written (head included): 786473
+   octets the server had written (head included): 1507369
    VmHWM growth, KiB: 100
 
 == lying: says 64 MiB, sends 1000, early size check off
@@ -214,13 +223,22 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    octets the server had written (head included): 1043
    VmHWM growth, KiB: 88
 
+== lying: says 1001, sends 1000, early size check off
+   failure: :TRANSFER-FAILURE
+   curl's code: NIL
+   curl's message: "the body ended after 1000 of 1001 octets"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
+   VmHWM growth, KiB: 88
+
 == 10 MiB of header lines, early size check on
    failure: :TOO-LARGE
    curl's code: NIL
    curl's message: "more than 307200 octets of heads"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 2686976
+   octets the server had written (head included): 2621440
    VmHWM growth, KiB: 7736
 
 == 10 MiB of short header lines, early size check on
@@ -247,7 +265,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "more than 20 interim heads"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 458752
+   octets the server had written (head included): 524288
    VmHWM growth, KiB: 108
 
 == 10 MiB of trailer lines after a chunked body, early size check on
@@ -265,13 +283,13 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "more than 16384 octets of trailers"
    body octets curl delivered: 5
    octets handed to the caller (on-chunk): 5
-   octets the server had written (head included): 2686976
+   octets the server had written (head included): 2621440
    VmHWM growth, KiB: 500
 
 == memory for a large body under a large limit, no on-chunk
    body octets: 300000000
-   VmHWM growth, KiB: 588684
+   VmHWM growth, KiB: 588668
    the growth for an octet of body: "2.01"
    where it goes: "once as it arrives, in segments, and once in the vector that is returned"
-VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit
+VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit; a body shorter than its Content-Length is refused
 [exit status 0]

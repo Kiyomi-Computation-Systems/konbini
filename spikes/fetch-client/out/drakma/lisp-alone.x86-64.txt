@@ -10,15 +10,15 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
                                                                   :OCTETS 0
                                                                   :SECONDS 0.04
                                                                   :PEAK-GREW-KIB
-                                                                  25464)
+                                                                  25476)
    connections at the address: 1
 
 == case 2: the certificate
-   a certificate for the name: (:ANSWER 200 :OCTETS 5591 :SECONDS 0.03
-                                :PEAK-GREW-KIB 12212)
+   a certificate for the name: (:ANSWER 200 :OCTETS 5591 :SECONDS 0.02
+                                :PEAK-GREW-KIB 12196)
    a certificate for another name: (:TRANSFER-FAILURE
                                     "unable-to-match-common-name: Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled."
-                                    :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 76)
+                                    :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 76)
 
 == case 3: silent after the handshake, its own limit 2 s
    silent TLS peer: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB 276)
@@ -30,8 +30,8 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == case 4: silent or dripping, its own limit 2 s
    silent after accept: (:TRANSFER-FAILURE
-                         "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:56192, peer: 127.0.0.1:44183\" {1200D00703}>."
-                         :OCTETS 0 :SECONDS 2.01 :PEAK-GREW-KIB 112)
+                         "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47766, peer: 127.0.0.1:37053\" {1200D00703}>."
+                         :OCTETS 0 :SECONDS 2.0 :PEAK-GREW-KIB 112)
    a head that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
                                            :PEAK-GREW-KIB 48)
    a body that drips, one octet in 0.5 s: (:NOT-BACK :SECONDS 12.0
@@ -50,7 +50,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    64 MiB with a Content-Length: (:TOO-LARGE NIL :OCTETS 1064960 :SECONDS 0.01
                                   :PEAK-GREW-KIB 1096)
    Content-Length 10, connection kept open: (:TRANSFER-FAILURE
-                                             "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:49944, peer: 127.0.0.1:45385\" {1200D10703}>."
+                                             "io-timeout: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:47732, peer: 127.0.0.1:38269\" {1200D10703}>."
                                              :OCTETS 0 :SECONDS 2.01
                                              :PEAK-GREW-KIB 52)
    Content-Length 1000, ten sent: (:ANSWER 200 :OCTETS 10 :SECONDS 0.01
@@ -60,7 +60,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
                               :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 376)
    a head without end, 64 MB: (:TRANSFER-FAILURE
                                "end-of-file: end of file on #<FLEXI-STREAMS:FLEXI-IO-STREAM {1200D1C863}>"
-                               :OCTETS 0 :SECONDS 9.39 :PEAK-GREW-KIB 250084)
+                               :OCTETS 0 :SECONDS 9.4 :PEAK-GREW-KIB 250084)
 
 == case 8: a redirect
    302 to a name: (:ANSWER 302 :OCTETS 0 :SECONDS 0.01 :PEAK-GREW-KIB 52)
@@ -82,7 +82,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == userinfo
    user:word@: (:TRANSFER-FAILURE
-                "uri-parse-error: Parse error:illegal URI: \"http://user:word@127.0.0.1:41855/\" [12]"
+                "uri-parse-error: Parse error:illegal URI: \"http://user:word@127.0.0.1:40619/\" [12]"
                 :OCTETS 0 :SECONDS 0.0 :PEAK-GREW-KIB 24)
    what was sent: NIL
 

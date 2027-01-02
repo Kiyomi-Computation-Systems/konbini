@@ -2,17 +2,41 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 [dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
 
 == a body of 64 MiB with a Content-Length, three times
-   plain: (:SECONDS 0.084 :PROCESSOR 0.081 :CONSED-MIB 135 :RESULT
+   plain: (:SECONDS 0.143 :PROCESSOR 0.136 :CONSED-MIB 135 :RESULT
            (200 67108864))
-   plain: (:SECONDS 0.07 :PROCESSOR 0.069 :CONSED-MIB 129 :RESULT
+   plain: (:SECONDS 0.181 :PROCESSOR 0.165 :CONSED-MIB 130 :RESULT
            (200 67108864))
-   plain: (:SECONDS 0.064 :PROCESSOR 0.063 :CONSED-MIB 129 :RESULT
+   plain: (:SECONDS 0.138 :PROCESSOR 0.137 :CONSED-MIB 128 :RESULT
            (200 67108864))
-   TLS: (:SECONDS 4.049 :PROCESSOR 4.047 :CONSED-MIB 137 :RESULT (200 67108864))
-   TLS: (:SECONDS 4.033 :PROCESSOR 4.032 :CONSED-MIB 130 :RESULT (200 67108864))
-   TLS: (:SECONDS 4.0 :PROCESSOR 3.999 :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.146 :PROCESSOR 0.145 :CONSED-MIB 135 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.121 :PROCESSOR 0.12 :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS: (:SECONDS 0.108 :PROCESSOR 0.107 :CONSED-MIB 130 :RESULT (200 67108864))
+
+== the same over TLS, ended otherwise
+   TLS, chunks of 64 KiB: (:SECONDS 0.114 :PROCESSOR 0.113 :CONSED-MIB 133
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.15 :PROCESSOR 0.138 :CONSED-MIB 130
+                           :RESULT (200 67108864))
+   TLS, chunks of 64 KiB: (:SECONDS 0.236 :PROCESSOR 0.231 :CONSED-MIB 130
+                           :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.192 :PROCESSOR 0.19 :CONSED-MIB 131
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.209 :PROCESSOR 0.195 :CONSED-MIB 130
+                             :RESULT (200 67108864))
+   TLS, ended by the close: (:SECONDS 0.236 :PROCESSOR 0.182 :CONSED-MIB 130
+                             :RESULT (200 67108864))
+
+== the same in gzip, which the octets make no smaller
+   TLS, gzip, a Content-Length: (:SECONDS 28.514 :PROCESSOR 28.507 :CONSED-MIB
+                                 132 :RESULT (200 67108864))
+   TLS, gzip, a Content-Length: (:SECONDS 39.887 :PROCESSOR 39.879 :CONSED-MIB
+                                 133 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 29.268 :PROCESSOR 29.254
+                                   :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS, gzip, ended by the close: (:SECONDS 26.629 :PROCESSOR 26.576
+                                   :CONSED-MIB 130 :RESULT (200 67108864))
 
 == small requests, one connection each
-   200 of them, plain: (:SECONDS 0.092 :PROCESSOR 0.052 :CONSED-MIB 9 :RESULT
+   200 of them, plain: (:SECONDS 0.059 :PROCESSOR 0.035 :CONSED-MIB 9 :RESULT
                         200)
 [exit status 0]

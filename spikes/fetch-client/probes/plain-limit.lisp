@@ -2,14 +2,18 @@
 ;;;; the limit both with an honest Content-Length and with none, each with
 ;;;; curl's early size check and with the write callback alone; a body of
 ;;;; exactly the limit passes and one octet more is refused; and in no form
-;;;; does the caller get more than the limit.
+;;;; does the caller get more than the limit. And a body that ends before its
+;;;; Content-Length is no answer.
 ;;;;
-;;;; Chunked bodies are held to the boundary too but are otherwise, like lying
-;;;; Content-Lengths and huge heads, observations (the caller's bound aside).
+;;;; Chunked bodies are held to the boundary too but are otherwise, like a body longer
+;;;; than its Content-Length and huge heads, observations (the caller's bound aside).
 ;;;;
 ;;;; To watch the verdict fail:
 ;;;;   SPIKE_BREAK=no-limit     the hop gets 128 MiB, the verdict holds 1 MiB
 ;;;;   SPIKE_BREAK=off-by-one   the hop gets one octet more than the limit
+;;;;   SPIKE_BREAK=short        nobody holds the body to its Content-Length: curl is told
+;;;;                            to ignore it; for a client in Lisp the adapter does not
+;;;;                            count and the client is not shown the field
 
 (in-package #:fetch-client)
 
@@ -21,6 +25,10 @@
     (cond ((equal break "no-limit") (* 128 1048576))
           ((equal break "off-by-one") (1+ *limit*))
           (t *limit*))))
+
+(when (equal (uiop:getenv "SPIKE_BREAK") "short")
+  (setf *spoiled* '(:short)
+        *tweak* (lambda (handle) (%setopt-long handle 136 1)))) ; CURLOPT_IGNORE_CONTENT_LENGTH
 
 (defparameter *problems* '() "What the verdict fails on, newest first.")
 
@@ -107,6 +115,12 @@ to the limit, and returns the outcome and the octets handed over."
       (problem! "~A (early check ~:[off~;on~]): a body of the limit did not pass"
                 title early?))))
 
+(defun require-short-refused! (title steps early?)
+  "A body shorter than its Content-Length: a failure, and none that the clock made."
+  (let ((outcome (fetch-from title steps early?)))
+    (when (or (answer-p outcome) (eq :deadline (failure-kind outcome)))
+      (problem! "~A (early check ~:[off~;on~]): a short body was not refused" title early?))))
+
 (section "versions and limits")
 (observe "curl" (curl-version))
 (observe "the limit" *limit*)
@@ -123,8 +137,9 @@ to the limit, and returns the outcome and the octets handed over."
   (require-whole! "chunked, exactly the limit" (chunked *limit*) early?)
   (require-stopped! "chunked, the limit and one" (chunked (1+ *limit*)) early?)
   (fetch-from "lying: says 1000, sends 64 MiB" (lying 1000 *big*) early?)
-  (fetch-from "lying: says 64 MiB, sends 1000" (lying *big* 1000) early?)
-  (fetch-from "lying: says 500000, sends 1000" (lying 500000 1000) early?))
+  (require-short-refused! "lying: says 64 MiB, sends 1000" (lying *big* 1000) early?)
+  (require-short-refused! "lying: says 500000, sends 1000" (lying 500000 1000) early?)
+  (require-short-refused! "lying: says 1001, sends 1000" (lying 1001 1000) early?))
 
 ;;; Huge heads, as observations
 
@@ -212,4 +227,4 @@ to the limit, and returns the outcome and the octets handed over."
            (if problems :fail :pass)
            (if problems
                (format nil "~{~A~^; ~}" problems)
-               "stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit")))
+               "stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit; a body shorter than its Content-Length is refused")))

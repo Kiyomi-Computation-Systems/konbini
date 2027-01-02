@@ -4,63 +4,72 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == a certificate for the name, on the chosen address
    server's default certificate: "for other.test"
-   URL: "https://site.test:36651/"
+   URL: "https://site.test:38921/"
    answer, status: 200
-   connected to: ("127.0.0.2" 36651)
+   connected to: ("127.0.0.2" 38921)
    trace lines about the address and the certificate: NIL
    server logged: ("Hostname in TLS extension: \"site.test\"")
 
 == a certificate for another name
-   URL: "https://site.test:45943/"
+   URL: "https://site.test:34705/"
    failure: :TLS-FAILURE
    curl's code and message: (NIL
                              "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled.")
-   connected to: ("127.0.0.2" 45943)
+   connected to: ("127.0.0.2" 34705)
    trace lines about the address and the certificate: NIL
    server received request lines: NIL
 
 == a certificate for the name from an untrusted authority
-   URL: "https://site.test:35101/"
+   URL: "https://site.test:44215/"
    failure: :TLS-FAILURE
    curl's code and message: (NIL
-                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X2102C1A0) (SSL_get_error: 1). ERR_print_errors(): 00F6472892720000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X2EFD21A0) (SSL_get_error: 1). ERR_print_errors(): 0036698E74750000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
-   connected to: ("127.0.0.2" 35101)
+   connected to: ("127.0.0.2" 44215)
    trace lines about the address and the certificate: NIL
    server received request lines: NIL
 
 == a certificate for the chosen address (CN and SAN), not the name
-   URL: "https://site.test:41555/"
+   URL: "https://site.test:45017/"
    failure: :TLS-FAILURE
    curl's code and message: (NIL
                              "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled.")
-   connected to: ("127.0.0.2" 41555)
+   connected to: ("127.0.0.2" 45017)
    trace lines about the address and the certificate: NIL
    server received request lines: NIL
 
 == a certificate for another name whose common name is this one
-   URL: "https://site.test:34927/"
+   URL: "https://site.test:38583/"
    failure: :TLS-FAILURE
    curl's code and message: (NIL
                              "verify: no alternative name of the certificate is site.test")
-   connected to: ("127.0.0.2" 34927)
+   connected to: ("127.0.0.2" 38583)
    trace lines about the address and the certificate: NIL
    server received request lines: NIL
-VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused; a certificate whose alternative name is another and whose common name is this one is refused
 
-== not part of the verdict: CN is the name, the only SAN is the chosen address
-   URL: "https://site.test:44041/"
+== a certificate with no alternative name; its common name is this one
+   URL: "https://site.test:43703/"
    failure: :TLS-FAILURE
    curl's code and message: (NIL
                              "verify: no alternative name of the certificate is site.test")
-   connected to: ("127.0.0.2" 44041)
+   connected to: ("127.0.0.2" 43703)
+   trace lines about the address and the certificate: NIL
+   server received request lines: NIL
+VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused; a certificate whose alternative name is another and whose common name is this one is refused; a certificate with no alternative name whose common name is this one is refused
+
+== not part of the verdict: CN is the name, the only SAN is the chosen address
+   URL: "https://site.test:36443/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "verify: no alternative name of the certificate is site.test")
+   connected to: ("127.0.0.2" 36443)
    trace lines about the address and the certificate: NIL
 
 == not part of the verdict: a trailing dot on the name
    server's default certificate: "for other.test"
-   URL: "https://site.test.:39587/"
+   URL: "https://site.test.:37071/"
    answer, status: 200
-   connected to: ("127.0.0.2" 39587)
+   connected to: ("127.0.0.2" 37071)
    trace lines about the address and the certificate: NIL
    server logged: ("Hostname in TLS extension: \"site.test\"")
 [exit status 0]

@@ -5,7 +5,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == the build
    exit code of the build: 0
    what it printed of its hop: "   before the save: a hop, and curl initialized: ((:ANSWER 200) NIL)"
-   octets of the executable: 57548856
+   octets of the executable: 57483304
 
 == the run, in a new process
    exit code: 0

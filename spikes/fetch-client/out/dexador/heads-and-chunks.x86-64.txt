@@ -4,45 +4,45 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == whatever a first transfer allocates
    ending: (:ANSWER 200 :OCTETS 2)
-   seconds: 0.018115d0
-   VmHWM growth, KiB: 7144
-   taken from the Lisp heap, KiB: 7079
+   seconds: 0.027476d0
+   VmHWM growth, KiB: 7148
+   taken from the Lisp heap, KiB: 7086
 
 == a header line without end
    ending: (:TOO-LARGE "more than 307200 octets of heads")
-   seconds: 0.035185d0
+   seconds: 0.04185d0
    VmHWM growth, KiB: 724
    taken from the Lisp heap, KiB: 643
 
 == a head without end: 64 MB of lines
    ending: (:TOO-LARGE "more than 307200 octets of heads")
-   seconds: 0.044031d0
+   seconds: 0.06628d0
    VmHWM growth, KiB: 7480
    taken from the Lisp heap, KiB: 6905
 
 == interim heads without end
    ending: (:TOO-LARGE "more than 20 interim heads")
-   seconds: 0.005625d0
+   seconds: 0.011197d0
    VmHWM growth, KiB: 96
    taken from the Lisp heap, KiB: 96
 
 == a chunk that says 400 MB, and nothing after it
    ending: (:TOO-LARGE "a chunk of more than 1048576 octets")
-   seconds: 0.009225d0
+   seconds: 0.010714d0
    VmHWM growth, KiB: 80
    taken from the Lisp heap, KiB: 55
 
 == a chunk that says 2^60 octets
    ending: (:TOO-LARGE "a chunk of more than 1048576 octets")
-   seconds: 0.006821d0
+   seconds: 0.006793d0
    VmHWM growth, KiB: 80
    taken from the Lisp heap, KiB: 55
 
 == honest: an extension on each of 20,000 chunks
    ending: (:ANSWER 200 :OCTETS 20000)
-   seconds: 0.043302d0
-   VmHWM growth, KiB: 4960
-   taken from the Lisp heap, KiB: 4942
+   seconds: 0.079305d0
+   VmHWM growth, KiB: 4964
+   taken from the Lisp heap, KiB: 4943
 
 == not judged
    103, then 200: (:ANSWER 200 "ok" (("content-length" . "2")))
@@ -56,7 +56,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                (("content-length" . "9")
                                 ("transfer-encoding" . "chunked")))
    chunks that stop: (:TRANSFER-FAILURE
-                      "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-CHUNKED-STREAM {1202566DF3}>")
+                      "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-CHUNKED-STREAM {12025CE813}>")
    204 that keeps the connection: (:ANSWER 204 "" NIL)
    304 with a Content-Length: (:ANSWER 304 "" (("content-length" . "9")))
    a field on two lines: (:TRANSFER-FAILURE
@@ -71,5 +71,5 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                             "the client gave up on the request or on the head of the response")
 
 == conclusion
-VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on every chunk is no hindrance
+VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on each of 20,000 chunks costs no more, and the body comes whole
 [exit status 0]

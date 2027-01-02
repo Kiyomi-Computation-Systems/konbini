@@ -3,45 +3,45 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == whatever a first transfer allocates
    ending: (:ANSWER 200 :OCTETS 2)
-   seconds: 0.010374d0
-   VmHWM growth, KiB: 736
+   seconds: 0.008836d0
+   VmHWM growth, KiB: 732
    taken from the Lisp heap, KiB: 35
 
 == a header line without end
    ending: (:TRANSFER-FAILURE "A value or data field grew larger than allowed")
-   seconds: 0.009449d0
+   seconds: 0.010921d0
    VmHWM growth, KiB: 112
    taken from the Lisp heap, KiB: 30
 
 == a head without end: 64 MB of lines
    ending: (:TRANSFER-FAILURE "Too large response headers: 308017 > 307200")
-   seconds: 0.016863d0
+   seconds: 0.026542d0
    VmHWM growth, KiB: 5688
    taken from the Lisp heap, KiB: 5184
 
 == interim heads without end
    ending: (:TRANSFER-FAILURE "Too large response headers: 307204 > 307200")
-   seconds: 0.02778d0
+   seconds: 0.022227d0
    VmHWM growth, KiB: 5912
    taken from the Lisp heap, KiB: 5882
 
 == a chunk that says 400 MB, and nothing after it
    ending: (:TRANSFER-FAILURE
             "transfer closed with outstanding read data remaining")
-   seconds: 0.009119d0
+   seconds: 0.009329d0
    VmHWM growth, KiB: 48
    taken from the Lisp heap, KiB: 30
 
 == a chunk that says 2^60 octets
    ending: (:TRANSFER-FAILURE
             "transfer closed with outstanding read data remaining")
-   seconds: 0.009012d0
+   seconds: 0.010632d0
    VmHWM growth, KiB: 48
    taken from the Lisp heap, KiB: 30
 
 == honest: an extension on each of 20,000 chunks
    ending: (:ANSWER 200 :OCTETS 20000)
-   seconds: 0.012653d0
+   seconds: 0.013397d0
    VmHWM growth, KiB: 400
    taken from the Lisp heap, KiB: 375
 
@@ -72,5 +72,5 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                             "Unsupported HTTP/1 subversion in response")
 
 == conclusion
-VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on every chunk is no hindrance
+VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on each of 20,000 chunks costs no more, and the body comes whole
 [exit status 0]

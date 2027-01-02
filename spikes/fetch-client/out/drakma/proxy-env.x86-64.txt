@@ -3,12 +3,12 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == the environment
    SPIKE_BREAK: ""
-   C getenv before the hops: (("http_proxy" "http://127.0.0.4:33513")
-                              ("https_proxy" "http://127.0.0.4:33513")
-                              ("HTTP_PROXY" "http://127.0.0.4:33513")
-                              ("HTTPS_PROXY" "http://127.0.0.4:33513")
-                              ("ALL_PROXY" "http://127.0.0.4:33513")
-                              ("all_proxy" "http://127.0.0.4:33513")
+   C getenv before the hops: (("http_proxy" "http://127.0.0.4:34533")
+                              ("https_proxy" "http://127.0.0.4:34533")
+                              ("HTTP_PROXY" "http://127.0.0.4:34533")
+                              ("HTTPS_PROXY" "http://127.0.0.4:34533")
+                              ("ALL_PROXY" "http://127.0.0.4:34533")
+                              ("all_proxy" "http://127.0.0.4:34533")
                               ("NO_PROXY" "unrelated.invalid")
                               ("no_proxy" "unrelated.invalid"))
 
@@ -16,7 +16,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-length" . "6"))
    body octets: 6
-   connected to: ("127.0.0.2" 40257)
+   connected to: ("127.0.0.2" 34861)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL
@@ -25,7 +25,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-type" . "text/html"))
    body octets: 5591
-   connected to: ("127.0.0.2" 45269)
+   connected to: ("127.0.0.2" 38763)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL

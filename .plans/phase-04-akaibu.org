@@ -61,7 +61,12 @@ These are fixed inputs. Each becomes a ledger row in WP44.
    (=spikes/fetch-client/QUESTION.org=). *Corrected on 2027-01-01, by the
    owner:* this item said the client "is expected to be libcurl through
    CFFI" and that a native library in the image is acceptable. The owner had
-   not chosen libcurl; the item is open until the comparison is in.
+   not chosen libcurl; the item is open until the comparison is in. The
+   predecessor's fetcher (its =src/fetcher.lisp=) is existing Dexador code:
+   the comparison reads it as evidence, runs the Dexador version it pins
+   beside the current one, and says which of its workarounds a transport
+   over each client would still need
+   (=spikes/fetch-client/COMPARISON.org=, "The predecessor's Dexador").
 6. Native library updates: curl is built from pinned source with a
    checksum, as SQLite and libargon2 are, with HTTP and HTTPS only; OpenSSL
    and the CA certificates come from the pinned base image; a weekly CI job

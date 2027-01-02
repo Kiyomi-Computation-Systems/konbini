@@ -11,6 +11,10 @@
 ;;;; the proxy as well, which is what Dexador makes of the variables when it is loaded
 ;;;; after them. lisp-environment.lisp starts a process with them set.
 ;;;;
+;;;; For those clients the verdict cannot tell whether :PROXY NIL does anything: the
+;;;; adapter has made the connection, and the client does not connect. That probe shows
+;;;; what each does alone.
+;;;;
 ;;;; SPIKE_BREAK=no-proxy-options sets CURLOPT_PROXY and CURLOPT_NOPROXY back to
 ;;;; NULL after the hop's own options, which is the hop without them: curl then
 ;;;; reads the environment.

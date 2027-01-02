@@ -41,7 +41,8 @@
 ;;;;   no redirect               the client's own (:MAX-REDIRECTS 0)
 ;;;;   refused schemes           adapter: Dexador has no such check
 ;;;;   userinfo refused          adapter: Dexador drops it and goes on
-;;;;   no proxy                  the client's own (:PROXY NIL)
+;;;;   no proxy                  adapter: the connection is made. :PROXY NIL is given too,
+;;;;                             and is enough for Dexador alone
 ;;;;   interim responses         adapter: Dexador takes the first for the response
 ;;;;   every header field        the client's own, without their order, but for a field whose
 ;;;;                             name is no token: Dexador refuses the whole response, so

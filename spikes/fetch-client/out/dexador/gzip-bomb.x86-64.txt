@@ -16,12 +16,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 42013)
+   connected to: ("127.0.0.1" 43743)
    used a proxy: NIL
    octets handed to the caller: 1048576
-   octets the server had written (head included): 12357
-   VmHWM before and after, KiB: (71000 81236)
-   VmHWM growth, KiB: 10236
+   octets the server had written (head included): 16453
+   VmHWM before and after, KiB: (71000 81176)
+   VmHWM growth, KiB: 10176
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == gzip bomb, write callback alone
@@ -30,12 +30,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 45951)
+   connected to: ("127.0.0.1" 38071)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 8261
-   VmHWM before and after, KiB: (70896 76320)
-   VmHWM growth, KiB: 5424
+   VmHWM before and after, KiB: (70784 76268)
+   VmHWM growth, KiB: 5484
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == observation: Content-Encoding: gzip, gzip, early size check on
@@ -44,11 +44,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 40303)
+   connected to: ("127.0.0.1" 33743)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (70716 77404)
+   VmHWM before and after, KiB: (70608 77296)
    VmHWM growth, KiB: 6688
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -58,11 +58,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 46347)
+   connected to: ("127.0.0.1" 35821)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (70712 73224)
+   VmHWM before and after, KiB: (70596 73108)
    VmHWM growth, KiB: 2512
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -72,12 +72,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 34081)
+   connected to: ("127.0.0.1" 34591)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (70548 73764)
-   VmHWM growth, KiB: 3216
+   VmHWM before and after, KiB: (70476 73700)
+   VmHWM growth, KiB: 3224
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == observation: deflate (zlib wrapper), early size check off
@@ -86,11 +86,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 41371)
+   connected to: ("127.0.0.1" 46173)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (70612 73092)
+   VmHWM before and after, KiB: (70468 72948)
    VmHWM growth, KiB: 2480
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -100,11 +100,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Invalid zlib header"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46753)
+   connected to: ("127.0.0.1" 37333)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 1042123
-   VmHWM before and after, KiB: (70552 70664)
+   VmHWM before and after, KiB: (70480 70592)
    VmHWM growth, KiB: 112
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -114,11 +114,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Invalid zlib header"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46361)
+   connected to: ("127.0.0.1" 36249)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 1042123
-   VmHWM before and after, KiB: (70456 70568)
+   VmHWM before and after, KiB: (70376 70488)
    VmHWM growth, KiB: 112
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -128,12 +128,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 42861)
+   connected to: ("127.0.0.1" 40699)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (70692 70872)
-   VmHWM growth, KiB: 180
+   VmHWM before and after, KiB: (70596 70780)
+   VmHWM growth, KiB: 184
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == zstd, not asked for, a bomb, early size check off
@@ -142,12 +142,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 34427)
+   connected to: ("127.0.0.1" 39349)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (70616 70704)
-   VmHWM growth, KiB: 88
+   VmHWM before and after, KiB: (70532 70608)
+   VmHWM growth, KiB: 76
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == br, not asked for, a body of "hello"
@@ -156,11 +156,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"br\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36157)
+   connected to: ("127.0.0.1" 46293)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (70532 70608)
+   VmHWM before and after, KiB: (70448 70524)
    VmHWM growth, KiB: 76
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -170,11 +170,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"x-odd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46509)
+   connected to: ("127.0.0.1" 35199)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 75
-   VmHWM before and after, KiB: (70556 70632)
+   VmHWM before and after, KiB: (70456 70532)
    VmHWM growth, KiB: 76
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -184,11 +184,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"ZSTD\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 40781)
+   connected to: ("127.0.0.1" 36337)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (70568 70644)
+   VmHWM before and after, KiB: (70468 70544)
    VmHWM growth, KiB: 76
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -198,11 +198,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 40125)
+   connected to: ("127.0.0.1" 43035)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 107
-   VmHWM before and after, KiB: (70580 70652)
+   VmHWM before and after, KiB: (70496 70568)
    VmHWM growth, KiB: 72
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -212,11 +212,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "a header field on more than one line"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36847)
+   connected to: ("127.0.0.1" 44679)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 55
-   VmHWM before and after, KiB: (70436 70508)
+   VmHWM before and after, KiB: (70324 70396)
    VmHWM growth, KiB: 72
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -226,11 +226,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    curl's message: "a Transfer-Encoding other than chunked: zstd"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46407)
+   connected to: ("127.0.0.1" 36459)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 54
-   VmHWM before and after, KiB: (70408 70484)
+   VmHWM before and after, KiB: (70324 70400)
    VmHWM growth, KiB: 76
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -238,23 +238,23 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-encoding" . "identity"))
    body octets: 10
-   connected to: ("127.0.0.1" 35709)
+   connected to: ("127.0.0.1" 44157)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 57
-   VmHWM before and after, KiB: (70408 70492)
-   VmHWM growth, KiB: 84
+   VmHWM before and after, KiB: (70336 70424)
+   VmHWM growth, KiB: 88
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == observation: x-gzip, another name of gzip
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "x-gzip"))
    body octets: 1000
-   connected to: ("127.0.0.1" 38551)
+   connected to: ("127.0.0.1" 35483)
    used a proxy: NIL
    octets handed to the caller: 1000
    octets the server had written (head included): 100
-   VmHWM before and after, KiB: (70408 70508)
+   VmHWM before and after, KiB: (70288 70388)
    VmHWM growth, KiB: 100
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -262,11 +262,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "zstd"))
    body octets: 10
-   connected to: ("127.0.0.1" 42599)
+   connected to: ("127.0.0.1" 38163)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 79
-   VmHWM before and after, KiB: (70364 70452)
+   VmHWM before and after, KiB: (70264 70352)
    VmHWM growth, KiB: 88
    Accept-Encoding as received: NIL
 
@@ -274,11 +274,11 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "identity"))
    body octets: 0
-   connected to: ("127.0.0.1" 34067)
+   connected to: ("127.0.0.1" 45135)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 73
-   VmHWM before and after, KiB: (70344 70432)
+   VmHWM before and after, KiB: (70252 70340)
    VmHWM growth, KiB: 88
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -288,12 +288,12 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    half, under a Content-Length of the half: (:TRANSFER-FAILURE NIL
                                               "Unexpected EOF" :OCTETS 229376)
    half, under a Content-Length of the whole: (:TRANSFER-FAILURE NIL
-                                               "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {120117E3D3}>"
+                                               "end of file on #<DEXADOR.KEEP-ALIVE-STREAM:KEEP-ALIVE-STREAM {120118F133}>"
                                                :OCTETS 229376)
    all but the last octet, ended by close: (:TRANSFER-FAILURE NIL
                                             "Unexpected EOF" :OCTETS 491520)
    half of the same in zlib's format, ended by close: (:TRANSFER-FAILURE NIL
                                                        "Unexpected EOF" :OCTETS
                                                        229376)
-VERDICT 6 | pass | 1042069 octets inflating to 1073741824 stopped both ways; caller got 1048576 and 1048576; peak grew 10236 and 5424 KiB; six codings that were not asked for refused, nothing delivered
+VERDICT 6 | pass | 1042069 octets inflating to 1073741824 stopped both ways; caller got 1048576 and 1048576; peak grew 10176 and 5484 KiB; six codings that were not asked for refused, nothing delivered
 [exit status 0]

@@ -2,7 +2,8 @@
 ;;;; the chosen address. Passes when the name is sent for SNI, the certificate
 ;;;; is verified against the name and not the address, and a certificate that
 ;;;; does not answer for the name, or that no trusted authority signed, is
-;;;; refused.
+;;;; refused. The common name does not answer for it, neither beside an alternative name
+;;;; that is another nor alone.
 ;;;;
 ;;;; SNI is read on the server: `openssl s_server' holds a certificate for
 ;;;; another name and gives the right one only to a client that sent the name,
@@ -16,6 +17,9 @@
 ;;;;                               sends no name and checks the address
 ;;;;   SPIKE_BREAK=common-name     for a client in Lisp: cl+ssl's own check alone, which
 ;;;;                               takes the common name whatever the others say
+;;;;   SPIKE_BREAK=subject         for a client in Lisp: OpenSSL's check without the flag
+;;;;                               X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, which takes the
+;;;;                               common name of a certificate with no alternative name
 ;;;;
 ;;;; Set it inside the container:
 ;;;;   spikes/fetch-client/env sh -c 'SPIKE_BREAK=by-address PROBE=chosen-address-tls make spike NAME=fetch-client'
@@ -86,7 +90,9 @@
   (make-certificate! file-name subject
                      (list "basicConstraints=critical,CA:FALSE"
                            "extendedKeyUsage=serverAuth"
-                           (format nil "subjectAltName=~A" san))
+                           (if san
+                               (format nil "subjectAltName=~A" san)
+                               "keyUsage=critical,digitalSignature"))
                      authority))
 
 (defun path (file) (namestring file))
@@ -119,8 +125,10 @@ NAMED for one that sends +NAME+, its output line-buffered."
 
 (defvar *other-cn-name* (certificate! "other-cn-name" *name* "DNS:other.test" *authority*))
 
-(when (string= *break* "common-name")
-  (setf *spoiled* '(:common-name)))
+(defvar *name-only-in-cn* (certificate! "name-only-in-cn" *name* nil *authority*))
+
+(when (member *break* '("common-name" "subject") :test #'string=)
+  (setf *spoiled* (list (intern (string-upcase *break*) :keyword))))
 
 (observe "SPIKE_BREAK" *break*)
 
@@ -171,7 +179,10 @@ server was sent no request."
                                 *address-only*))
                 (cons "a certificate whose alternative name is another and whose common name is this one is refused"
                       (refused! "a certificate for another name whose common name is this one"
-                                *other-cn-name*)))))
+                                *other-cn-name*))
+                (cons "a certificate with no alternative name whose common name is this one is refused"
+                      (refused! "a certificate with no alternative name; its common name is this one"
+                                *name-only-in-cn*)))))
     (let ((failed (mapcar #'car (remove-if #'cdr parts))))
       (verdict 2
                (if failed :fail :pass)

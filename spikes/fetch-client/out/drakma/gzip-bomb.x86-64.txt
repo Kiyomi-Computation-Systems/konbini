@@ -16,12 +16,12 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 36145)
+   connected to: ("127.0.0.1" 40333)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 20549
-   VmHWM before and after, KiB: (67504 97500)
-   VmHWM growth, KiB: 29996
+   VmHWM before and after, KiB: (67508 97580)
+   VmHWM growth, KiB: 30072
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == gzip bomb, write callback alone
@@ -30,12 +30,12 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 43135)
+   connected to: ("127.0.0.1" 37615)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 8261
-   VmHWM before and after, KiB: (67824 72116)
-   VmHWM growth, KiB: 4292
+   VmHWM before and after, KiB: (67884 72172)
+   VmHWM growth, KiB: 4288
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == observation: Content-Encoding: gzip, gzip, early size check on
@@ -44,12 +44,12 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 37763)
+   connected to: ("127.0.0.1" 35075)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (67516 70124)
-   VmHWM growth, KiB: 2608
+   VmHWM before and after, KiB: (67564 70176)
+   VmHWM growth, KiB: 2612
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == observation: Content-Encoding: gzip, gzip, early size check off
@@ -58,11 +58,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 40599)
+   connected to: ("127.0.0.1" 41061)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (67380 69896)
+   VmHWM before and after, KiB: (67424 69940)
    VmHWM growth, KiB: 2516
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -72,11 +72,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 46351)
+   connected to: ("127.0.0.1" 41107)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (67444 70664)
+   VmHWM before and after, KiB: (67488 70708)
    VmHWM growth, KiB: 3220
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -86,11 +86,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: NIL
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 39719)
+   connected to: ("127.0.0.1" 34141)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (67488 69980)
+   VmHWM before and after, KiB: (67524 70016)
    VmHWM growth, KiB: 2492
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -100,11 +100,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Invalid zlib header"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 44535)
+   connected to: ("127.0.0.1" 44555)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 786504
-   VmHWM before and after, KiB: (67432 67560)
+   VmHWM before and after, KiB: (67444 67572)
    VmHWM growth, KiB: 128
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -114,11 +114,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Invalid zlib header"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 40549)
+   connected to: ("127.0.0.1" 33979)
    used a proxy: NIL
    octets handed to the caller: 0
-   octets the server had written (head included): 327752
-   VmHWM before and after, KiB: (67300 67428)
+   octets the server had written (head included): 262216
+   VmHWM before and after, KiB: (67304 67432)
    VmHWM growth, KiB: 128
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -128,11 +128,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 34343)
+   connected to: ("127.0.0.1" 35817)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (67568 67964)
+   VmHWM before and after, KiB: (67588 67984)
    VmHWM growth, KiB: 396
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -142,12 +142,12 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 35101)
+   connected to: ("127.0.0.1" 46071)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (67484 67564)
-   VmHWM growth, KiB: 80
+   VmHWM before and after, KiB: (67484 67576)
+   VmHWM growth, KiB: 92
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == br, not asked for, a body of "hello"
@@ -156,11 +156,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"br\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 37521)
+   connected to: ("127.0.0.1" 44603)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (67376 67456)
+   VmHWM before and after, KiB: (67388 67468)
    VmHWM growth, KiB: 80
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -170,11 +170,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"x-odd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 38559)
+   connected to: ("127.0.0.1" 38871)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 75
-   VmHWM before and after, KiB: (67400 67480)
+   VmHWM before and after, KiB: (67424 67504)
    VmHWM growth, KiB: 80
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -184,11 +184,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"ZSTD\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 42599)
+   connected to: ("127.0.0.1" 36195)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (67420 67500)
+   VmHWM before and after, KiB: (67440 67520)
    VmHWM growth, KiB: 80
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -198,7 +198,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 45805)
+   connected to: ("127.0.0.1" 45175)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 107
@@ -212,11 +212,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "a header field on more than one line"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 34855)
+   connected to: ("127.0.0.1" 37625)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 55
-   VmHWM before and after, KiB: (67268 67348)
+   VmHWM before and after, KiB: (67256 67336)
    VmHWM growth, KiB: 80
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -226,11 +226,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "a Transfer-Encoding other than chunked: zstd"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46179)
+   connected to: ("127.0.0.1" 45747)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 54
-   VmHWM before and after, KiB: (67304 67384)
+   VmHWM before and after, KiB: (67320 67400)
    VmHWM growth, KiB: 80
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -238,11 +238,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-encoding" . "identity"))
    body octets: 10
-   connected to: ("127.0.0.1" 38609)
+   connected to: ("127.0.0.1" 45529)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 57
-   VmHWM before and after, KiB: (67304 67392)
+   VmHWM before and after, KiB: (67332 67420)
    VmHWM growth, KiB: 88
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -250,11 +250,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "x-gzip"))
    body octets: 1000
-   connected to: ("127.0.0.1" 38867)
+   connected to: ("127.0.0.1" 45773)
    used a proxy: NIL
    octets handed to the caller: 1000
    octets the server had written (head included): 100
-   VmHWM before and after, KiB: (67212 67316)
+   VmHWM before and after, KiB: (67240 67344)
    VmHWM growth, KiB: 104
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -262,11 +262,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "zstd"))
    body octets: 10
-   connected to: ("127.0.0.1" 45517)
+   connected to: ("127.0.0.1" 35991)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 79
-   VmHWM before and after, KiB: (67168 67256)
+   VmHWM before and after, KiB: (67184 67272)
    VmHWM growth, KiB: 88
    Accept-Encoding as received: NIL
 
@@ -274,11 +274,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "identity"))
    body octets: 0
-   connected to: ("127.0.0.1" 35811)
+   connected to: ("127.0.0.1" 37125)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 73
-   VmHWM before and after, KiB: (67192 67280)
+   VmHWM before and after, KiB: (67184 67272)
    VmHWM growth, KiB: 88
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -295,5 +295,5 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    half of the same in zlib's format, ended by close: (:TRANSFER-FAILURE NIL
                                                        "Unexpected EOF" :OCTETS
                                                        244328)
-VERDICT 6 | pass | 1042069 octets inflating to 1073741824 stopped both ways; caller got 1048576 and 1048576; peak grew 29996 and 4292 KiB; six codings that were not asked for refused, nothing delivered
+VERDICT 6 | pass | 1042069 octets inflating to 1073741824 stopped both ways; caller got 1048576 and 1048576; peak grew 30072 and 4288 KiB; six codings that were not asked for refused, nothing delivered
 [exit status 0]

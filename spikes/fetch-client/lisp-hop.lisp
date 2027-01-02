@@ -7,8 +7,10 @@
 ;;;; a time limit. So those are the adapter's. Nothing of a client is redefined, and
 ;;;; none of its internal functions is called.
 ;;;;
-;;;; What the client still does: it writes the request, reads the head it is
-;;;; handed, takes the chunks apart and, Dexador, inflates.
+;;;; What the client still does: it writes the request, parses the head it is handed
+;;;; once more, strips the chunks, which are checked by then, and, Dexador, inflates. Of
+;;;; what its call returns only the stream of the body is kept: the status and the fields
+;;;; of an answer are the adapter's own reading.
 ;;;;
 ;;;; It is loaded after hop.lisp and replaces its FETCH-ONE-HOP. The record of a hop
 ;;;; (the struct HOP, STOP!, RECEIVE-BODY!, RECEIVE-WIRE!, RECEIVE-TRAILER!,
@@ -144,7 +146,10 @@ names say otherwise, which RFC 6125 forbids. OpenSSL's own check is told never t
                (cffi:foreign-funcall "X509_check_ip_asc" :pointer certificate :string host
                                                          :uint 0 :int)
                (cffi:foreign-funcall "X509_check_host" :pointer certificate :string host
-                                                       :size 0 :uint +never-check-subject+
+                                                       :size 0
+                                                       :uint (if (spoiled? :subject)
+                                                                 0
+                                                                 +never-check-subject+)
                                                        :pointer (cffi:null-pointer) :int)))))
 
 (defun start-tls! (socket host ca-file)
@@ -187,6 +192,9 @@ field whose name is no token: it is not shown such a field.")
    (head-start :initform 0 :accessor guard-head-start)
    (phase :initform :request :accessor guard-phase)    ; :REQUEST :HEAD :BODY
    (framing :initform nil :accessor guard-framing)
+   (left :initform 0 :accessor guard-left
+         :documentation "How many octets of a body without chunks may be waited for at
+once: what is missing of its Content-Length, or up to one more than the limit.")
    (buffer :initform (make-array 16384 :element-type '(unsigned-byte 8)) :reader guard-buffer)
    (start :initform 0 :accessor guard-start)
    (end :initform 0 :accessor guard-end)
@@ -211,18 +219,30 @@ the last one, and never lets an error of the connection reach the client."))
             (progn (sb-sys:wait-until-fd-usable descriptor :input)
                    (again)))))))
 
-(defun read-tls! (guard)
-  "The same through cl+ssl: one octet, which may wait, and then those at hand.
-READ-SEQUENCE would wait until the buffer was full. cl+ssl's LISTEN signals at the
-end of the connection, a proper one included: that is left for the next READ-BYTE to
+(defun read-tls! (guard wanted)
+  "The same through cl+ssl, whose READ-SEQUENCE waits until it has all it was asked
+for or the connection ends. So it is asked only for WANTED octets, which the hop cannot
+do without; the wait is cut into turns as any other."
+  (let ((buffer (guard-buffer guard)))
+    (if (plusp wanted)
+        (read-sequence buffer (guard-tls guard) :end (min wanted (length buffer)))
+        (read-tls-at-hand! guard))))
+
+(defun read-tls-at-hand! (guard)
+  "One octet, which may wait, and then those at hand: for what has no length known, a
+head, the lines around a chunk, an encoded body that the close ends. Among chunks it
+stops with a line, since what follows a size line has a length. cl+ssl's LISTEN signals at
+the end of the connection, a proper one included: that is left for the next READ-BYTE to
 say, or the octets read so far would be lost."
   (let ((buffer (guard-buffer guard))
-        (tls (guard-tls guard)))
+        (tls (guard-tls guard))
+        (chunks? (guard-framing guard)))
     (serapeum:nlet next ((count 0))
       (if (and (< count (length buffer))
                (or (zerop count)
-                   (handler-case (listen tls)
-                     (error () nil))))
+                   (and (not (and chunks? (= 10 (aref buffer (1- count)))))
+                        (handler-case (listen tls)
+                          (error () nil)))))
           (let ((octet (read-byte tls nil nil)))
             (cond (octet (setf (aref buffer count) octet)
                          (next (1+ count)))
@@ -243,7 +263,11 @@ say, or the octets read so far would be lost."
   (let ((hop (guard-hop guard)))
     (serapeum:nlet again ()
       (take-turn! hop)
-      (let ((count (guarded (hop) (if (guard-tls guard) (read-tls! guard) (read-plain! guard)))))
+      (let ((count (guarded (hop)
+                     (if (guard-tls guard)
+                         (read-tls! guard (octets-wanted guard))
+                         (read-plain! guard)))))
+        (setf (guard-left guard) (max 0 (- (guard-left guard) count)))
         (receive-wire! hop count)
         (leave-if-stopped! hop)
         (let ((kept (if (guard-framing guard)
@@ -273,6 +297,13 @@ say, or the octets read so far would be lost."
   (state :size)                         ; :SIZE :EXTENSION :DATA :DATA-END :TRAILER :DONE
   (size 0) (digits 0) (left 0) (line 0) (blank? t)
   (whole 0))                            ; octets of body in chunks that are all here
+
+(defun octets-wanted (guard)
+  "How many octets of data are certain to be needed next, or 0."
+  (let ((framing (guard-framing guard)))
+    (cond ((null framing) (guard-left guard))
+          ((eq :data (framing-state framing)) (framing-left framing))
+          (t 0))))
 
 (defun digit-of (octet) (digit-char-p (code-char octet) 16))
 
@@ -421,8 +452,9 @@ every one but 100."
             line
             (next))))))
 
-(defun content-encoding-line? (line)
-  (uiop:string-prefix-p "content-encoding:" (string-downcase (octets-to-text line))))
+(defun field-line? (name line)
+  "True when LINE is of the field NAME, in lower case."
+  (uiop:string-prefix-p (format nil "~A:" name) (string-downcase (octets-to-text line))))
 
 (defun odd-name? (line)
   "True when LINE, one of a head after the first, has a name that is no token."
@@ -432,9 +464,12 @@ every one but 100."
 
 (defun shown-lines (guard headers lines)
   "Those of LINES that the client is to see."
-  (let ((rest (if (and (guard-hidden guard) (funcall (guard-hidden guard) headers))
-                  (remove-if #'content-encoding-line? (rest lines))
-                  (rest lines))))
+  (let* ((hidden (append (and (guard-hidden guard) (funcall (guard-hidden guard) headers)
+                              '("content-encoding"))
+                         (and (spoiled? :short) '("content-length"))))
+         (rest (remove-if (lambda (line)
+                            (some (lambda (name) (field-line? name line)) hidden))
+                          (rest lines))))
     (cons (first lines)
           (if (and (guard-strict-names? guard) (not (spoiled? :odd-names)))
               (remove-if #'odd-name? rest)
@@ -449,6 +484,12 @@ every one but 100."
          (shown (shown-lines guard headers lines)))
     (setf (guard-head guard) (apply #'concatenate '(vector (unsigned-byte 8)) shown)
           (guard-phase guard) :head)
+    (setf (guard-left guard)
+          (max 0 (- (cond ((integerp framing) framing)
+                          ((and (eq :close framing) (null (codings-of headers)))
+                           (1+ (hop-limit hop)))
+                          (t 0))
+                    (- (guard-end guard) (guard-start guard)))))
     (when (eq :chunked framing)
       (setf (guard-framing guard)
             (make-framing :largest (if (or (null (hop-wire-limit hop))
@@ -588,7 +629,7 @@ says, or NIL. Hands each piece to TAKE-OCTETS!."
         (cond ((plusp count)
                (funcall take! piece count)
                (next (+ taken count)))
-              ((and length (< taken length))
+              ((and length (< taken length) (not (spoiled? :short)))
                (end-hop! hop :transfer-failure
                          (format nil "the body ended after ~D of ~D octets" taken length))))))))
 

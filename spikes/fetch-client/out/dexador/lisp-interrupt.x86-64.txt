@@ -37,7 +37,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 200
    headers: (("content-length" . "5"))
    body octets: 5
-   connected to: ("127.0.0.1" 35869)
+   connected to: ("127.0.0.1" 44401)
    used a proxy: NIL
 
 == not part of the verdict: the client alone, TLS handshake unanswered
@@ -47,12 +47,9 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 ; 
 ; compilation unit aborted
 ;   caught 1 fatal ERROR condition
-; 
-; compilation unit aborted
-;   caught 1 fatal ERROR condition
    held before and after: ((:DESCRIPTORS 9 :THREADS 2 :NOT-GIVEN-BACK 0)
                            (:DESCRIPTORS 9 :THREADS 2 :NOT-GIVEN-BACK 0))
-   malloc's growth, octets, in all and a run: (-3 0)
+   malloc's growth, octets, in all and a run: (0 0)
 
 == conclusion
 VERDICT 12 | pass | an ERROR in the hop is kept and returned; it, a condition handled outside and a thread terminated at any moment, 50 times in each of four phases, leave no descriptor, thread or foreign memory

@@ -4,7 +4,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == an endless chunk extension, a limit of 1000, early size check on
    failure: (:TOO-LARGE NIL "a chunk-size line of more than 16384 octets")
-   seconds: 0.026737d0
+   seconds: 0.024267d0
    the cap on the wire: 339680
    octets the hop counted: 32768
    octets the server had written: 2621491
@@ -12,29 +12,29 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 == a gzip stream of empty blocks, a limit of 1000000, early size check on
    failure: (:TOO-LARGE NIL
              "more than 12327680 octets on the wire for a body of at most 1000000")
-   seconds: 1.113718d0
+   seconds: 3.279649d0
    the cap on the wire: 12327680
-   octets the hop counted: 12338226
-   octets the server had written: 14483288
+   octets the hop counted: 12337204
+   octets the server had written: 14155613
 
 == an endless chunk extension, a limit of 1000, early size check off
    failure: (:TOO-LARGE NIL "a chunk-size line of more than 16384 octets")
-   seconds: 0.020157d0
+   seconds: 0.020205d0
    the cap on the wire: 339680
-   octets the hop counted: 32768
+   octets the hop counted: 32815
    octets the server had written: 2621491
 
 == a gzip stream of empty blocks, a limit of 1000000, early size check off
    failure: (:TOO-LARGE NIL
              "more than 12327680 octets on the wire for a body of at most 1000000")
-   seconds: 1.096412d0
+   seconds: 3.120278d0
    the cap on the wire: 12327680
-   octets the hop counted: 12337203
-   octets the server had written: 14679893
+   octets the hop counted: 12337204
+   octets the server had written: 14876498
 
 == an honest body in chunks of one octet, a limit of 200000, early size check on
    answer, status and body octets: (200 200000)
-   seconds: 0.205544d0
+   seconds: 0.551469d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -42,7 +42,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == an honest body in chunks of one octet, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.197405d0
+   seconds: 0.289198d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -50,7 +50,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == an honest body, each octet deflated, flushed and chunked alone, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.57369d0
+   seconds: 0.916077d0
    the cap on the wire: 2727680
    octets the hop counted: 2400116
    octets the server had written: 2400116
@@ -60,16 +60,16 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check on
    failure: (:TOO-LARGE NIL "Content-Length is more than the limit")
-   seconds: 0.010385d0
+   seconds: 0.01109d0
    the cap on the wire: 2727680
-   octets the hop counted: 16384
+   octets the hop counted: 67
    octets the server had written: 200120
-   octets on the wire for an octet of body: "0.08"
+   octets on the wire for an octet of body: "0.00"
    came back whole, early size check on: NIL
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.050041d0
+   seconds: 0.080536d0
    the cap on the wire: 2727680
    octets the hop counted: 200120
    octets the server had written: 200120

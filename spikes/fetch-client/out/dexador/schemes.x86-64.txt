@@ -17,13 +17,13 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                                                                                                                     0
                                                                                                                                     :FILE-OPENED
                                                                                                                                     NIL)
-   "ftp://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "ftp://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                "the scheme ftp is not http or https"
                                :CONNECTIONS 0 :FILE-OPENED NIL)
-   "gopher://127.0.0.5:41841/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "gopher://127.0.0.5:37273/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                    "the scheme gopher is not http or https"
                                    :CONNECTIONS 0 :FILE-OPENED NIL)
-   "dict://127.0.0.5:41841/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "dict://127.0.0.5:37273/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                      "the scheme dict is not http or https"
                                      :CONNECTIONS 0 :FILE-OPENED NIL)
 
@@ -46,13 +46,13 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                                                                                                                   0
                                                                                                                                   :FILE-OPENED
                                                                                                                                   NIL)
-   "FTP://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "FTP://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                "the scheme ftp is not http or https"
                                :CONNECTIONS 0 :FILE-OPENED NIL)
-   "GOPHER://127.0.0.5:41841/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "GOPHER://127.0.0.5:37273/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                    "the scheme gopher is not http or https"
                                    :CONNECTIONS 0 :FILE-OPENED NIL)
-   "DICT://127.0.0.5:41841/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "DICT://127.0.0.5:37273/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                      "the scheme dict is not http or https"
                                      :CONNECTIONS 0 :FILE-OPENED NIL)
 
@@ -80,8 +80,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                                                                                16)
                                                                                               T)))."
                                              :FILE-OPENED NIL)
-   Location "ftp://127.0.0.5:41841/x": (:ANSWER 302 :BODY "" :LOCATION
-                                        "ftp://127.0.0.5:41841/x"
+   Location "ftp://127.0.0.5:37273/x": (:ANSWER 302 :BODY "" :LOCATION
+                                        "ftp://127.0.0.5:37273/x"
                                         :FIRST-SERVER-CONNECTIONS 1
                                         :RECORDER-CONNECTIONS 0 :FILE-OPENED
                                         NIL)
@@ -89,8 +89,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                              :MESSAGE
                                              "invalid-version: INVALID-VERSION: invalid HTTP version"
                                              :FILE-OPENED NIL)
-   Location "gopher://127.0.0.5:41841/1x": (:ANSWER 302 :BODY "" :LOCATION
-                                            "gopher://127.0.0.5:41841/1x"
+   Location "gopher://127.0.0.5:37273/1x": (:ANSWER 302 :BODY "" :LOCATION
+                                            "gopher://127.0.0.5:37273/1x"
                                             :FIRST-SERVER-CONNECTIONS 1
                                             :RECORDER-CONNECTIONS 0
                                             :FILE-OPENED NIL)
@@ -98,8 +98,8 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                              :MESSAGE
                                              "invalid-version: INVALID-VERSION: invalid HTTP version"
                                              :FILE-OPENED NIL)
-   Location "dict://127.0.0.5:41841/d:word": (:ANSWER 302 :BODY "" :LOCATION
-                                              "dict://127.0.0.5:41841/d:word"
+   Location "dict://127.0.0.5:37273/d:word": (:ANSWER 302 :BODY "" :LOCATION
+                                              "dict://127.0.0.5:37273/d:word"
                                               :FIRST-SERVER-CONNECTIONS 1
                                               :RECORDER-CONNECTIONS 0
                                               :FILE-OPENED NIL)
@@ -109,46 +109,46 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                              :FILE-OPENED NIL)
 
 == observations: other schemes
-   "telnet://127.0.0.5:41841/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "telnet://127.0.0.5:37273/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                  "the scheme telnet is not http or https"
                                  :CONNECTIONS 0 :FILE-OPENED NIL)
-   "ldap://127.0.0.5:41841/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "ldap://127.0.0.5:37273/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                    "the scheme ldap is not http or https"
                                    :CONNECTIONS 0 :FILE-OPENED NIL)
-   "ldaps://127.0.0.5:41841/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "ldaps://127.0.0.5:37273/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                     "the scheme ldaps is not http or https"
                                     :CONNECTIONS 0 :FILE-OPENED NIL)
-   "smb://127.0.0.5:41841/share/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "smb://127.0.0.5:37273/share/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                      "the scheme smb is not http or https"
                                      :CONNECTIONS 0 :FILE-OPENED NIL)
-   "ws://127.0.0.5:41841/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "ws://127.0.0.5:37273/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                              "the scheme ws is not http or https" :CONNECTIONS
                              0 :FILE-OPENED NIL)
-   "wss://127.0.0.5:41841/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "wss://127.0.0.5:37273/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                               "the scheme wss is not http or https"
                               :CONNECTIONS 0 :FILE-OPENED NIL)
-   "scp://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "scp://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                "the scheme scp is not http or https"
                                :CONNECTIONS 0 :FILE-OPENED NIL)
-   "sftp://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "sftp://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                 "the scheme sftp is not http or https"
                                 :CONNECTIONS 0 :FILE-OPENED NIL)
-   "ftps://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "ftps://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                 "the scheme ftps is not http or https"
                                 :CONNECTIONS 0 :FILE-OPENED NIL)
-   "tftp://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "tftp://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                 "the scheme tftp is not http or https"
                                 :CONNECTIONS 0 :FILE-OPENED NIL)
-   "smtp://127.0.0.5:41841/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "smtp://127.0.0.5:37273/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                "the scheme smtp is not http or https"
                                :CONNECTIONS 0 :FILE-OPENED NIL)
-   "imap://127.0.0.5:41841/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "imap://127.0.0.5:37273/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                "the scheme imap is not http or https"
                                :CONNECTIONS 0 :FILE-OPENED NIL)
-   "mqtt://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "mqtt://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                 "the scheme mqtt is not http or https"
                                 :CONNECTIONS 0 :FILE-OPENED NIL)
-   "rtsp://127.0.0.5:41841/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+   "rtsp://127.0.0.5:37273/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
                                 "the scheme rtsp is not http or https"
                                 :CONNECTIONS 0 :FILE-OPENED NIL)
    "file:<scratch>/canary.txt": (:REFUSED-SCHEME
@@ -180,9 +180,9 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
                                                                                                                              NIL)
 
 == observations: URLs without a scheme
-   "127.0.0.5:41841/feed": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+   "127.0.0.5:37273/feed": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
                             :CONNECTIONS 0 :FILE-OPENED NIL)
-   "//127.0.0.5:41841/feed": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+   "//127.0.0.5:37273/feed": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
                               :CONNECTIONS 0 :FILE-OPENED NIL)
    "ftp.site.test/x": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme" :CONNECTIONS
                        0 :FILE-OPENED NIL)
@@ -204,7 +204,7 @@ X-Injected: 1/a": (:REFUSED-URL :CODE NIL :MESSAGE
 X-Injected: 1": (:REFUSED-URL :CODE NIL :MESSAGE
                  "a space, a control character or one past ASCII")
    "http://site.test/a%0d%0aX-Injected:%201": (:ANSWER 200 :BODY "")
-   the server's log: ("LISTEN 127.0.0.1:44757" "ACCEPT 1 from 127.0.0.1:35778"
+   the server's log: ("LISTEN 127.0.0.1:33647" "ACCEPT 1 from 127.0.0.1:59374"
                       "REQUEST 1 GET /a%0d%0aX-Injected:%201 HTTP/1.1"
                       "HEADER 1 User-Agent: konbini-spike"
                       "HEADER 1 Host: site.test" "HEADER 1 Accept: */*"

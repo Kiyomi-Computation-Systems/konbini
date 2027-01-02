@@ -15,11 +15,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Would have exceeded max file size"
    condition: NIL
    body octets delivered: 1048576
-   connected to: ("127.0.0.1" 40105)
+   connected to: ("127.0.0.1" 33673)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 8261
-   VmHWM before and after, KiB: (57796 60556)
+   VmHWM before and after, KiB: (57872 60632)
    VmHWM growth, KiB: 2760
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -29,11 +29,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 16384 bytes"
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 37447)
+   connected to: ("127.0.0.1" 36785)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 8261
-   VmHWM before and after, KiB: (57628 60012)
+   VmHWM before and after, KiB: (57748 60132)
    VmHWM growth, KiB: 2384
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -43,11 +43,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Would have exceeded max file size"
    condition: NIL
    body octets delivered: 1048576
-   connected to: ("127.0.0.1" 36403)
+   connected to: ("127.0.0.1" 32969)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (57772 60164)
+   VmHWM before and after, KiB: (57880 60272)
    VmHWM growth, KiB: 2392
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -57,11 +57,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 16384 bytes"
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 45775)
+   connected to: ("127.0.0.1" 46273)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 2713
-   VmHWM before and after, KiB: (57736 60104)
+   VmHWM before and after, KiB: (57848 60216)
    VmHWM growth, KiB: 2368
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -71,11 +71,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Would have exceeded max file size"
    condition: NIL
    body octets delivered: 1048576
-   connected to: ("127.0.0.1" 41315)
+   connected to: ("127.0.0.1" 40449)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (57956 60324)
+   VmHWM before and after, KiB: (58068 60436)
    VmHWM growth, KiB: 2368
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -85,11 +85,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 16384 bytes"
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 39195)
+   connected to: ("127.0.0.1" 33505)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042129
-   VmHWM before and after, KiB: (57760 60128)
+   VmHWM before and after, KiB: (57860 60228)
    VmHWM growth, KiB: 2368
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -99,11 +99,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Would have exceeded max file size"
    condition: NIL
    body octets delivered: 1048576
-   connected to: ("127.0.0.1" 35605)
+   connected to: ("127.0.0.1" 36927)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042123
-   VmHWM before and after, KiB: (57796 60164)
+   VmHWM before and after, KiB: (57888 60256)
    VmHWM growth, KiB: 2368
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -113,11 +113,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 16384 bytes"
    condition: NIL
    body octets delivered: 1064960
-   connected to: ("127.0.0.1" 34739)
+   connected to: ("127.0.0.1" 37375)
    used a proxy: NIL
    octets handed to the caller: 1048576
    octets the server had written (head included): 1042123
-   VmHWM before and after, KiB: (57772 60140)
+   VmHWM before and after, KiB: (57888 60256)
    VmHWM growth, KiB: 2368
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -127,12 +127,12 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 42489)
+   connected to: ("127.0.0.1" 35935)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (57860 57972)
-   VmHWM growth, KiB: 112
+   VmHWM before and after, KiB: (57976 58152)
+   VmHWM growth, KiB: 176
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
 == zstd, not asked for, a bomb, early size check off
@@ -141,11 +141,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 43295)
+   connected to: ("127.0.0.1" 45339)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 32843
-   VmHWM before and after, KiB: (57856 57904)
+   VmHWM before and after, KiB: (58036 58084)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -155,11 +155,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"br\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 34327)
+   connected to: ("127.0.0.1" 42709)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (57832 57880)
+   VmHWM before and after, KiB: (58012 58060)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -169,11 +169,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"x-odd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 41341)
+   connected to: ("127.0.0.1" 37765)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 75
-   VmHWM before and after, KiB: (57844 57892)
+   VmHWM before and after, KiB: (58024 58072)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -183,11 +183,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"ZSTD\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 36061)
+   connected to: ("127.0.0.1" 41639)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 76
-   VmHWM before and after, KiB: (57836 57884)
+   VmHWM before and after, KiB: (58024 58072)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -197,11 +197,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 33351)
+   connected to: ("127.0.0.1" 39837)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 107
-   VmHWM before and after, KiB: (57852 57900)
+   VmHWM before and after, KiB: (58032 58080)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -211,11 +211,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Content-Encoding \"zstd\" was not asked for"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 43229)
+   connected to: ("127.0.0.1" 39263)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 55
-   VmHWM before and after, KiB: (57680 57728)
+   VmHWM before and after, KiB: (57828 57876)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -225,11 +225,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Unsolicited Transfer-Encoding (zstd) found"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 32811)
+   connected to: ("127.0.0.1" 34521)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 54
-   VmHWM before and after, KiB: (57708 57756)
+   VmHWM before and after, KiB: (57880 57928)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -237,11 +237,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("content-encoding" . "identity"))
    body octets: 10
-   connected to: ("127.0.0.1" 43375)
+   connected to: ("127.0.0.1" 41619)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 57
-   VmHWM before and after, KiB: (57708 57756)
+   VmHWM before and after, KiB: (57880 57928)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -249,11 +249,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "x-gzip"))
    body octets: 1000
-   connected to: ("127.0.0.1" 33699)
+   connected to: ("127.0.0.1" 45487)
    used a proxy: NIL
    octets handed to the caller: 1000
    octets the server had written (head included): 100
-   VmHWM before and after, KiB: (57620 57672)
+   VmHWM before and after, KiB: (57792 57844)
    VmHWM growth, KiB: 52
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: gzip, deflate")
 
@@ -261,11 +261,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "zstd"))
    body octets: 10
-   connected to: ("127.0.0.1" 36177)
+   connected to: ("127.0.0.1" 32869)
    used a proxy: NIL
    octets handed to the caller: 10
    octets the server had written (head included): 79
-   VmHWM before and after, KiB: (57612 57660)
+   VmHWM before and after, KiB: (57788 57836)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: NIL
 
@@ -273,11 +273,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("content-type" . "text/plain") ("content-encoding" . "identity"))
    body octets: 0
-   connected to: ("127.0.0.1" 41585)
+   connected to: ("127.0.0.1" 40255)
    used a proxy: NIL
    octets handed to the caller: 0
    octets the server had written (head included): 73
-   VmHWM before and after, KiB: (57644 57692)
+   VmHWM before and after, KiB: (57816 57864)
    VmHWM growth, KiB: 48
    Accept-Encoding as received: ("HEADER 1 Accept-Encoding: deflate, gzip, zstd")
 

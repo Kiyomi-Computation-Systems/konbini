@@ -8,9 +8,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "the deadline passed"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 38793)
+   connected to: ("127.0.0.1" 43143)
    used a proxy: NIL
-   deadline 2 s, run 1: (:SECONDS 2.008633d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 1: (:SECONDS 2.007982d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
    failure: :DEADLINE
@@ -18,23 +18,23 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "the deadline passed"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 38793)
+   connected to: ("127.0.0.1" 43143)
    used a proxy: NIL
-   deadline 2 s, run 2: (:SECONDS 2.008045d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 2: (:SECONDS 2.007551d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 3: (:SECONDS 2.009353d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 3: (:SECONDS 2.007443d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 4: (:SECONDS 2.006945d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 4: (:SECONDS 2.0061d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, run 5: (:SECONDS 2.007915d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, run 5: (:SECONDS 2.00635d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 2 s, all five times: (2.008633d0 2.008045d0 2.009353d0 2.006945d0
-                                  2.007915d0)
-   deadline 5 s, run 1: (:SECONDS 5.019283d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 2 s, all five times: (2.007982d0 2.007551d0 2.007443d0 2.0061d0
+                                  2.00635d0)
+   deadline 5 s, run 1: (:SECONDS 5.020487d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
    failure: :DEADLINE
@@ -42,22 +42,38 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "the deadline passed"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 38793)
+   connected to: ("127.0.0.1" 43143)
    used a proxy: NIL
-   deadline 5 s, run 2: (:SECONDS 5.016714d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 2: (:SECONDS 5.018635d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 3: (:SECONDS 5.009593d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 3: (:SECONDS 5.011829d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 4: (:SECONDS 5.006748d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 4: (:SECONDS 5.014495d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, run 5: (:SECONDS 5.006404d0 :OUTCOME :DEADLINE :CODE NIL
+   deadline 5 s, run 5: (:SECONDS 5.015781d0 :OUTCOME :DEADLINE :CODE NIL
                          :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
                          :AFTER (6 2))
-   deadline 5 s, all five times: (5.019283d0 5.016714d0 5.009593d0 5.006748d0
-                                  5.006404d0)
+   deadline 5 s, all five times: (5.020487d0 5.018635d0 5.011829d0 5.014495d0
+                                  5.015781d0)
+
+== silent in the middle of a body
+   ended by a Content-Length, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS
+                                             2.008549d0)
+   ended by a Content-Length, cancelled: (:OUTCOME :CANCELLED :SECONDS
+                                          0.029058d0)
+   ended by chunks, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.007419d0)
+   ended by chunks, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.028804d0)
+   ended by the close, deadline 2 s: (:OUTCOME :DEADLINE :SECONDS 2.004806d0)
+   ended by the close, cancelled: (:OUTCOME :CANCELLED :SECONDS 0.02771d0)
+
+== over, and the connection left open
+   a whole body with a Content-Length: (:OUTCOME :ANSWER :SECONDS 0.324106d0)
+   a whole body in chunks: (:OUTCOME :ANSWER :SECONDS 0.325149d0)
+   a body without a length, past the limit of 10: (:OUTCOME :TOO-LARGE :SECONDS
+                                                   0.32429d0)
    requests the server decrypted (warm-up and runs): 11
-VERDICT 3 | pass | worst of 5: 2.009 s at a 2 s deadline (ok), 5.019 s at 5 s (ok); 11 of 11 handshakes completed
+VERDICT 3 | pass | worst of 5: 2.008 s at a 2 s deadline (ok), 5.020 s at 5 s (ok); 11 of 11 handshakes completed; silent in a body, by the deadline and when cancelled, and silent after it: ended in time
 [exit status 0]

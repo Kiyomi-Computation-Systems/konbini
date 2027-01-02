@@ -10,35 +10,35 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    connected to: (NIL NIL)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.1"
-                  "* Connecting to port: 39191" "*   Trying 127.0.0.1:39191..."
+                  "* Connecting to port: 45123" "*   Trying 127.0.0.1:45123..."
                   "* GnuTLS priority: NORMAL:%PROFILE_MEDIUM:-ARCFOUR-128:-CTYPE-ALL:+CTYPE-X509:-VERS-SSL3.0:-VERS-TLS-ALL:+VERS-TLS1.3:+VERS-TLS1.2"
                   "* ALPN: curl offers http/1.1" "* SSL Trust Anchors:"
                   "*   no trust anchors configured")
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 2 s, run 1: (:SECONDS 2.001291d0
+   silent before the handshake, deadline 2 s, run 1: (:SECONDS 2.001126d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 2 s, run 2: (:SECONDS 2.000601d0
+   silent before the handshake, deadline 2 s, run 2: (:SECONDS 2.00128d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 2 s, run 3: (:SECONDS 2.001121d0
+   silent before the handshake, deadline 2 s, run 3: (:SECONDS 2.00043d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 2 s, run 4: (:SECONDS 2.000431d0
+   silent before the handshake, deadline 2 s, run 4: (:SECONDS 2.001229d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 2 s, run 5: (:SECONDS 2.00042d0
+   silent before the handshake, deadline 2 s, run 5: (:SECONDS 2.000999d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
-   silent before the handshake, deadline 2 s, all five times: (2.001291d0
-                                                               2.000601d0
-                                                               2.001121d0
-                                                               2.000431d0
-                                                               2.00042d0)
+   silent before the handshake, deadline 2 s, all five times: (2.001126d0
+                                                               2.00128d0
+                                                               2.00043d0
+                                                               2.001229d0
+                                                               2.000999d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
@@ -47,167 +47,167 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    connected to: (NIL NIL)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.1"
-                  "* Connecting to port: 39191" "*   Trying 127.0.0.1:39191..."
+                  "* Connecting to port: 45123" "*   Trying 127.0.0.1:45123..."
                   "* GnuTLS priority: NORMAL:%PROFILE_MEDIUM:-ARCFOUR-128:-CTYPE-ALL:+CTYPE-X509:-VERS-SSL3.0:-VERS-TLS-ALL:+VERS-TLS1.3:+VERS-TLS1.2"
                   "* ALPN: curl offers http/1.1" "* SSL Trust Anchors:"
                   "*   no trust anchors configured")
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 5 s, run 1: (:SECONDS 5.001301d0
+   silent before the handshake, deadline 5 s, run 1: (:SECONDS 5.000769d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 5 s, run 2: (:SECONDS 5.000678d0
+   silent before the handshake, deadline 5 s, run 2: (:SECONDS 5.000591d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 5 s, run 3: (:SECONDS 5.000533d0
+   silent before the handshake, deadline 5 s, run 3: (:SECONDS 5.000448d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 5 s, run 4: (:SECONDS 5.001237d0
+   silent before the handshake, deadline 5 s, run 4: (:SECONDS 5.000615d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent before the handshake, deadline 5 s, run 5: (:SECONDS 5.000988d0
+   silent before the handshake, deadline 5 s, run 5: (:SECONDS 5.000543d0
                                                       :OUTCOME :DEADLINE :CODE
                                                       NIL :OCTETS 0)
-   silent before the handshake, deadline 5 s, all five times: (5.001301d0
-                                                               5.000678d0
-                                                               5.000533d0
-                                                               5.001237d0
-                                                               5.000988d0)
+   silent before the handshake, deadline 5 s, all five times: (5.000769d0
+                                                               5.000591d0
+                                                               5.000448d0
+                                                               5.000615d0
+                                                               5.000543d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 41163)
+   connected to: ("127.0.0.1" 43547)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.1"
-                  "* Connecting to port: 41163" "*   Trying 127.0.0.1:41163..."
-                  "* Established connection to 127.0.0.1 (127.0.0.1 port 41163) from 127.0.0.1 port 45356 "
+                  "* Connecting to port: 43547" "*   Trying 127.0.0.1:43547..."
+                  "* Established connection to 127.0.0.1 (127.0.0.1 port 43547) from 127.0.0.1 port 59436 "
                   "* using HTTP/1.x" "> GET /feed HTTP/1.1
 Host: site.test
 Accept: */*
 Accept-Encoding: gzip, deflate"
                   "* Request completely sent off")
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 2 s, run 1: (:SECONDS 2.00081d0 :OUTCOME
+   silent after the request, deadline 2 s, run 1: (:SECONDS 2.000764d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 2 s, run 2: (:SECONDS 2.000953d0 :OUTCOME
+   silent after the request, deadline 2 s, run 2: (:SECONDS 2.000277d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 2 s, run 3: (:SECONDS 2.000468d0 :OUTCOME
+   silent after the request, deadline 2 s, run 3: (:SECONDS 2.000983d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 2 s, run 4: (:SECONDS 2.000361d0 :OUTCOME
+   silent after the request, deadline 2 s, run 4: (:SECONDS 2.000301d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 2 s, run 5: (:SECONDS 2.000631d0 :OUTCOME
+   silent after the request, deadline 2 s, run 5: (:SECONDS 2.000829d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
-   silent after the request, deadline 2 s, all five times: (2.00081d0
-                                                            2.000953d0
-                                                            2.000468d0
-                                                            2.000361d0
-                                                            2.000631d0)
+   silent after the request, deadline 2 s, all five times: (2.000764d0
+                                                            2.000277d0
+                                                            2.000983d0
+                                                            2.000301d0
+                                                            2.000829d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 41163)
+   connected to: ("127.0.0.1" 43547)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.1"
-                  "* Connecting to port: 41163" "*   Trying 127.0.0.1:41163..."
-                  "* Established connection to 127.0.0.1 (127.0.0.1 port 41163) from 127.0.0.1 port 40770 "
+                  "* Connecting to port: 43547" "*   Trying 127.0.0.1:43547..."
+                  "* Established connection to 127.0.0.1 (127.0.0.1 port 43547) from 127.0.0.1 port 51440 "
                   "* using HTTP/1.x" "> GET /feed HTTP/1.1
 Host: site.test
 Accept: */*
 Accept-Encoding: gzip, deflate"
                   "* Request completely sent off")
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 5 s, run 1: (:SECONDS 5.001341d0 :OUTCOME
+   silent after the request, deadline 5 s, run 1: (:SECONDS 5.000576d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 5 s, run 2: (:SECONDS 5.000425d0 :OUTCOME
+   silent after the request, deadline 5 s, run 2: (:SECONDS 5.000325d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 5 s, run 3: (:SECONDS 5.000401d0 :OUTCOME
+   silent after the request, deadline 5 s, run 3: (:SECONDS 5.000763d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 5 s, run 4: (:SECONDS 5.000727d0 :OUTCOME
+   silent after the request, deadline 5 s, run 4: (:SECONDS 5.001011d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
    descriptors and threads, before and after: ((9 2) (9 2))
-   silent after the request, deadline 5 s, run 5: (:SECONDS 5.000564d0 :OUTCOME
+   silent after the request, deadline 5 s, run 5: (:SECONDS 5.000616d0 :OUTCOME
                                                    :DEADLINE :CODE NIL :OCTETS
                                                    0)
-   silent after the request, deadline 5 s, all five times: (5.001341d0
-                                                            5.000425d0
-                                                            5.000401d0
-                                                            5.000727d0
-                                                            5.000564d0)
+   silent after the request, deadline 5 s, all five times: (5.000576d0
+                                                            5.000325d0
+                                                            5.000763d0
+                                                            5.001011d0
+                                                            5.000616d0)
    descriptors and threads, before and after the dripping runs: ((9 2) (9 2))
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 0
-   connected to: ("127.0.0.1" 34379)
+   connected to: ("127.0.0.1" 40567)
    used a proxy: NIL
-   head dripping, deadline 12 s: (:SECONDS 12.000959d0 :OUTCOME :DEADLINE :CODE
+   head dripping, deadline 12 s: (:SECONDS 12.001208d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 0)
-   head dripping, deadline 12 s: (:SECONDS 12.001306d0 :OUTCOME :DEADLINE :CODE
+   head dripping, deadline 12 s: (:SECONDS 12.000864d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 0)
-   head dripping, deadline 12 s: (:SECONDS 12.000959d0 :OUTCOME :DEADLINE :CODE
+   head dripping, deadline 12 s: (:SECONDS 12.001167d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 0)
-   head dripping, deadline 12 s: (:SECONDS 12.001031d0 :OUTCOME :DEADLINE :CODE
+   head dripping, deadline 12 s: (:SECONDS 12.001174d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 0)
-   head dripping, deadline 12 s: (:SECONDS 12.000654d0 :OUTCOME :DEADLINE :CODE
+   head dripping, deadline 12 s: (:SECONDS 12.001231d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 0)
-   head dripping, deadline 12 s, all five times: (12.000959d0 12.001306d0
-                                                  12.000959d0 12.001031d0
-                                                  12.000654d0)
+   head dripping, deadline 12 s, all five times: (12.001208d0 12.000864d0
+                                                  12.001167d0 12.001174d0
+                                                  12.001231d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
    condition: NIL
    body octets delivered: 3
-   connected to: ("127.0.0.1" 40821)
+   connected to: ("127.0.0.1" 33279)
    used a proxy: NIL
-   body dripping, deadline 12 s: (:SECONDS 12.001018d0 :OUTCOME :DEADLINE :CODE
+   body dripping, deadline 12 s: (:SECONDS 12.000987d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 3)
-   body dripping, deadline 12 s: (:SECONDS 12.000745d0 :OUTCOME :DEADLINE :CODE
+   body dripping, deadline 12 s: (:SECONDS 12.000865d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 3)
-   body dripping, deadline 12 s: (:SECONDS 12.000912d0 :OUTCOME :DEADLINE :CODE
+   body dripping, deadline 12 s: (:SECONDS 12.00103d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 3)
-   body dripping, deadline 12 s: (:SECONDS 12.000952d0 :OUTCOME :DEADLINE :CODE
+   body dripping, deadline 12 s: (:SECONDS 12.0006d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 3)
-   body dripping, deadline 12 s: (:SECONDS 12.001189d0 :OUTCOME :DEADLINE :CODE
+   body dripping, deadline 12 s: (:SECONDS 12.001027d0 :OUTCOME :DEADLINE :CODE
                                   NIL :OCTETS 3)
-   body dripping, deadline 12 s, all five times: (12.001018d0 12.000745d0
-                                                  12.000912d0 12.000952d0
-                                                  12.001189d0)
+   body dripping, deadline 12 s, all five times: (12.000987d0 12.000865d0
+                                                  12.00103d0 12.0006d0
+                                                  12.001027d0)
    connections the server accepted: 5
-   the server's account: ("DONE 2 sent 4 octets" "DONE 5 sent 4 octets"
-                          "DONE 1 sent 4 octets" "DONE 4 sent 4 octets"
+   the server's account: ("DONE 4 sent 4 octets" "DONE 5 sent 4 octets"
+                          "DONE 1 sent 4 octets" "DONE 2 sent 4 octets"
                           "DONE 3 sent 4 octets")
    connections the server accepted: 5
-   the server's account: ("DONE 4 sent 45 octets" "DONE 3 sent 45 octets"
-                          "DONE 5 sent 45 octets" "DONE 1 sent 45 octets"
-                          "DONE 2 sent 45 octets")
+   the server's account: ("DONE 1 sent 45 octets" "DONE 3 sent 45 octets"
+                          "DONE 2 sent 45 octets" "DONE 4 sent 45 octets"
+                          "DONE 5 sent 45 octets")
 
 == a peer that never accepts (an observation)
-   never accepted, scheme and seconds at a 3 s deadline: ("http" 3.00054d0)
+   never accepted, scheme and seconds at a 3 s deadline: ("http" 3.000319d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
@@ -216,8 +216,8 @@ Accept-Encoding: gzip, deflate"
    connected to: (NIL NIL)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.3"
-                  "* Connecting to port: 58711" "*   Trying 127.0.0.3:58711...")
-   never accepted, scheme and seconds at a 3 s deadline: ("https" 3.000601d0)
+                  "* Connecting to port: 47135" "*   Trying 127.0.0.3:47135...")
+   never accepted, scheme and seconds at a 3 s deadline: ("https" 3.000457d0)
    failure: :DEADLINE
    curl's code: NIL
    curl's message: "the deadline passed between two calls of curl"
@@ -226,7 +226,7 @@ Accept-Encoding: gzip, deflate"
    connected to: (NIL NIL)
    used a proxy: NIL
    curl's trace: ("* Connecting to hostname: 127.0.0.3"
-                  "* Connecting to port: 58711" "*   Trying 127.0.0.3:58711...")
+                  "* Connecting to port: 47135" "*   Trying 127.0.0.3:47135...")
    connections the silent server accepted (warm-up and runs): 11
    requests the silent-after-request server read: 10
 VERDICT 4 | pass | worst of 5 each: silent before the handshake, deadline 2 s: 2.001 s; silent before the handshake, deadline 5 s: 5.001 s; silent after the request, deadline 2 s: 2.001 s; silent after the request, deadline 5 s: 5.001 s; head dripping, deadline 12 s: 12.001 s; body dripping, deadline 12 s: 12.001 s

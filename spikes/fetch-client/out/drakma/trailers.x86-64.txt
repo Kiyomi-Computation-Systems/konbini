@@ -7,13 +7,13 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("transfer-encoding" . "chunked"))
    body octets: 5
-   connected to: ("127.0.0.1" 36757)
+   connected to: ("127.0.0.1" 46493)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 0
    trailer lines the hop was given: 0
-   VmHWM growth, KiB: 22864
+   VmHWM growth, KiB: 22904
    malloc's growth at a trailer line, most, KiB (curl's own): 0
-   octets Lisp allocated, KiB: 22808
+   octets Lisp allocated, KiB: 22807
 
 == 16 MB of trailers: 4,000 lines of 4,000 octets
    failure: :TOO-LARGE
@@ -21,7 +21,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 33823)
+   connected to: ("127.0.0.1" 40407)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16000000
    trailer lines the hop was given: 5
@@ -33,7 +33,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 200
    headers: (("transfer-encoding" . "chunked"))
    body octets: 5
-   connected to: ("127.0.0.1" 37629)
+   connected to: ("127.0.0.1" 45971)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16384
    trailer lines the hop was given: 16
@@ -47,7 +47,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 45111)
+   connected to: ("127.0.0.1" 43803)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16385
    trailer lines the hop was given: 16
@@ -61,7 +61,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 38271)
+   connected to: ("127.0.0.1" 34817)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16000000
    trailer lines the hop was given: 5
@@ -73,7 +73,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    answer, status: 302
    headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 35267)
+   connected to: ("127.0.0.1" 45625)
    used a proxy: NIL
 
 == a Location, then HTTP/1.1: 100, HTTP/1.1 : 100
@@ -81,14 +81,14 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    headers: (("location" . "/next") ("http/1.1" . "100") ("http/1.1 " . "100")
              ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 34185)
+   connected to: ("127.0.0.1" 35395)
    used a proxy: NIL
 
 == a Location, then HTTP/x: y
    answer, status: 302
    headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 33759)
+   connected to: ("127.0.0.1" 42787)
    used a proxy: NIL
 
 == conclusion

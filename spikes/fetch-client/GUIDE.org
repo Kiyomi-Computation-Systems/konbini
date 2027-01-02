@@ -29,6 +29,10 @@ Both forms take it (=... env sh -c 'SPIKE_CLIENT=drakma make spike NAME=fetch-cl
 =hop.lisp=, and a full run saves to =out/<client>/=. =COMPARISON.org= says how to restore
 the two libraries and what came of it. A =lisp-= probe is for those two only.
 
+Each probe names its breaks (=SPIKE_BREAK=) at its top. For a client in Lisp a break is a
+keyword in =*spoiled*=, which the adapter asks about with =spoiled?=; the curl hop has
+=*tweak*=. =COMPARISON.org= lists those that were watched, under "Breaks".
+
 The full run saves =out/<probe>.<machine>.txt= for each probe and fails unless
 all fourteen cases pass and every probe exits with 0; under the table it names
 those that did not, whatever verdicts they printed. A probe gets 180 seconds. A
@@ -47,7 +51,12 @@ of the table joins them. Those with more than one:
 =gzip-bomb='s verdict on case 6 also needs codings that were not asked for to be
 refused, and =cancel='s on case 11 needs every phase of a hop to be cancelled in
 time. =request-headers=, =saved-core= and the three =drakma-= probes print no
-verdict; their last line says pass or fail.
+verdict; their last line says pass or fail. =throughput=, =lisp-alone=,
+=lisp-environment= and =dexador-faults= print none either: they only show.
+
+=heads-and-chunks= gives one on case 7 too. libcurl fails the last part of
+=chosen-address-tls= on GnuTLS, a certificate with no alternative name, so a whole run for
+it ends with 13 passes and a failure (=COMPARISON.org=, case 2).
 
 The runner deletes =out/tmp/=, which holds throwaway private keys, at the start and
 at the end of a whole run, and after one probe alone what that probe left.

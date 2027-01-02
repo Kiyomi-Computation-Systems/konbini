@@ -2,27 +2,27 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == plain HTTP, 2 workers, 1,000 requests each
    a run to warm up, requests a worker: 20
-   requests 40, malloc 1664412, rss-kib 61212, peak-kib 219328, descriptors 13, threads 4
+   requests 40, malloc 1664580, rss-kib 61176, peak-kib 219696, descriptors 13, threads 4
    how the threads ended: (:FINISHED :FINISHED)
-   before: (:REQUESTS 0 :MALLOC 1618390 :RSS-KIB 60604 :PEAK-KIB 219328
+   before: (:REQUESTS 0 :MALLOC 1618387 :RSS-KIB 60636 :PEAK-KIB 219696
             :DESCRIPTORS 13 :THREADS 2)
-   requests 200, malloc 1677855, rss-kib 61108, peak-kib 219328, descriptors 13, threads 4
-   requests 400, malloc 1683369, rss-kib 61216, peak-kib 219328, descriptors 13, threads 4
-   requests 600, malloc 1684117, rss-kib 61200, peak-kib 219328, descriptors 13, threads 4
-   requests 800, malloc 1684900, rss-kib 61188, peak-kib 219328, descriptors 13, threads 4
-   requests 1000, malloc 1685422, rss-kib 61232, peak-kib 219328, descriptors 13, threads 4
-   requests 1200, malloc 1685939, rss-kib 61268, peak-kib 219328, descriptors 13, threads 4
-   requests 1400, malloc 1686531, rss-kib 61204, peak-kib 219328, descriptors 13, threads 4
-   requests 1600, malloc 1687251, rss-kib 61192, peak-kib 219328, descriptors 13, threads 4
-   requests 1800, malloc 1688039, rss-kib 61188, peak-kib 219328, descriptors 13, threads 4
-   requests 2000, malloc 1688341, rss-kib 61212, peak-kib 219328, descriptors 13, threads 4
+   requests 200, malloc 1674062, rss-kib 61100, peak-kib 219696, descriptors 13, threads 4
+   requests 400, malloc 1677548, rss-kib 61192, peak-kib 219696, descriptors 13, threads 4
+   requests 600, malloc 1679867, rss-kib 61180, peak-kib 219696, descriptors 13, threads 4
+   requests 800, malloc 1680106, rss-kib 61176, peak-kib 219696, descriptors 13, threads 4
+   requests 1000, malloc 1681059, rss-kib 61220, peak-kib 219696, descriptors 13, threads 4
+   requests 1200, malloc 1681931, rss-kib 61172, peak-kib 219696, descriptors 13, threads 4
+   requests 1400, malloc 1683332, rss-kib 61184, peak-kib 219696, descriptors 13, threads 4
+   requests 1600, malloc 1683689, rss-kib 61260, peak-kib 219696, descriptors 13, threads 4
+   requests 1800, malloc 1684586, rss-kib 61244, peak-kib 219696, descriptors 13, threads 4
+   requests 2000, malloc 1684584, rss-kib 61188, peak-kib 219696, descriptors 13, threads 4
    how the threads ended: (:FINISHED :FINISHED)
-   after, the threads gone: (:REQUESTS 2000 :MALLOC 1618567 :RSS-KIB 60720
-                             :PEAK-KIB 219328 :DESCRIPTORS 13 :THREADS 2)
-   malloc's growth from before to after, octets: 177
-   the same, octets a request: 0.0885
-   malloc's growth from the first pause to the last, octets: 10486
-   resident memory's growth over the second half, KiB: -20
+   after, the threads gone: (:REQUESTS 2000 :MALLOC 1618555 :RSS-KIB 60740
+                             :PEAK-KIB 219696 :DESCRIPTORS 13 :THREADS 2)
+   malloc's growth from before to after, octets: 168
+   the same, octets a request: 0.084
+   malloc's growth from the first pause to the last, octets: 10522
+   resident memory's growth over the second half, KiB: -32
    created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
    endings of one: ((:ANSWER . 643) (:DEADLINE . 142)
                     (:REFUSED-CERTIFICATE . 43) (:REFUSED-CONNECTION . 43)
@@ -41,27 +41,27 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == TLS, 2 workers, 200 requests each
    a run to warm up, requests a worker: 20
-   requests 40, malloc 1683836, rss-kib 60956, peak-kib 219328, descriptors 15, threads 4
+   requests 40, malloc 1682964, rss-kib 61000, peak-kib 219696, descriptors 15, threads 4
    how the threads ended: (:FINISHED :FINISHED)
-   before: (:REQUESTS 0 :MALLOC 1618743 :RSS-KIB 60532 :PEAK-KIB 219328
+   before: (:REQUESTS 0 :MALLOC 1618776 :RSS-KIB 60596 :PEAK-KIB 219696
             :DESCRIPTORS 15 :THREADS 2)
-   requests 40, malloc 1683029, rss-kib 60920, peak-kib 219328, descriptors 15, threads 4
-   requests 80, malloc 1685512, rss-kib 60952, peak-kib 219328, descriptors 15, threads 4
-   requests 120, malloc 1685648, rss-kib 60952, peak-kib 219328, descriptors 15, threads 4
-   requests 160, malloc 1685906, rss-kib 60908, peak-kib 219328, descriptors 15, threads 4
-   requests 200, malloc 1686033, rss-kib 60972, peak-kib 219328, descriptors 15, threads 4
-   requests 240, malloc 1686135, rss-kib 60932, peak-kib 219328, descriptors 15, threads 4
-   requests 280, malloc 1686253, rss-kib 60912, peak-kib 219328, descriptors 15, threads 4
-   requests 320, malloc 1686254, rss-kib 60988, peak-kib 219328, descriptors 15, threads 4
-   requests 360, malloc 1686485, rss-kib 60948, peak-kib 219328, descriptors 15, threads 4
-   requests 400, malloc 1686753, rss-kib 60968, peak-kib 219328, descriptors 15, threads 4
+   requests 40, malloc 1682919, rss-kib 60932, peak-kib 219696, descriptors 15, threads 4
+   requests 80, malloc 1684579, rss-kib 60968, peak-kib 219696, descriptors 15, threads 4
+   requests 120, malloc 1686760, rss-kib 61020, peak-kib 219696, descriptors 15, threads 4
+   requests 160, malloc 1687333, rss-kib 60976, peak-kib 219696, descriptors 15, threads 4
+   requests 200, malloc 1689226, rss-kib 61016, peak-kib 219696, descriptors 15, threads 4
+   requests 240, malloc 1689223, rss-kib 60988, peak-kib 219696, descriptors 15, threads 4
+   requests 280, malloc 1689705, rss-kib 61016, peak-kib 219696, descriptors 15, threads 4
+   requests 320, malloc 1689827, rss-kib 61040, peak-kib 219696, descriptors 15, threads 4
+   requests 360, malloc 1690864, rss-kib 60996, peak-kib 219696, descriptors 15, threads 4
+   requests 400, malloc 1691553, rss-kib 61000, peak-kib 219696, descriptors 15, threads 4
    how the threads ended: (:FINISHED :FINISHED)
-   after, the threads gone: (:REQUESTS 400 :MALLOC 1619004 :RSS-KIB 60552
-                             :PEAK-KIB 219328 :DESCRIPTORS 15 :THREADS 2)
-   malloc's growth from before to after, octets: 261
-   the same, octets a request: 0.6525
-   malloc's growth from the first pause to the last, octets: 3724
-   resident memory's growth over the second half, KiB: -4
+   after, the threads gone: (:REQUESTS 400 :MALLOC 1618913 :RSS-KIB 60624
+                             :PEAK-KIB 219696 :DESCRIPTORS 15 :THREADS 2)
+   malloc's growth from before to after, octets: 137
+   the same, octets a request: 0.3425
+   malloc's growth from the first pause to the last, octets: 8634
+   resident memory's growth over the second half, KiB: -16
    created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
    endings of one: ((:ANSWER . 127) (:DEADLINE . 28) (:REFUSED-CERTIFICATE . 9)
                     (:REFUSED-CONNECTION . 9) (:REFUSED-SCHEME . 9)

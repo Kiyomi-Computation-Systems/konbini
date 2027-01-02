@@ -105,8 +105,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    https://good.test./: (:DEADLINE :SNI
                          "Hostname in TLS extension: \"good.test\"" :HOST
                          "Host: good.test.")
-   https://127.1/: (:TLS-FAILURE :SNI "Hostname in TLS extension: \"127.1\""
-                    :HOST NIL)
+   https://127.1/: (:TLS-FAILURE :SNI NIL :HOST NIL)
 
 == what this process's .netrc and .curlrc added to the requests so far
    Authorization fields: NIL

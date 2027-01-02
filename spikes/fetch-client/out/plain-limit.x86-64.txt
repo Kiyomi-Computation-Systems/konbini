@@ -11,8 +11,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Maximum file size exceeded"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 720941
-   VmHWM growth, KiB: 424
+   octets the server had written (head included): 589869
+   VmHWM growth, KiB: 436
 
 == no Content-Length, 64 MiB, early size check on
    failure: :TOO-LARGE
@@ -20,7 +20,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
    body octets curl delivered: 1048576
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 2949139
+   octets the server had written (head included): 2883603
    VmHWM growth, KiB: 2328
 
 == chunked, 64 MiB, early size check on
@@ -29,8 +29,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Exceeded the maximum allowed file size (1048576) with 1048576 bytes"
    body octets curl delivered: 1048576
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 3605029
-   VmHWM growth, KiB: 2268
+   octets the server had written (head included): 3605020
+   VmHWM growth, KiB: 2264
 
 == honest Content-Length, exactly the limit, early size check on
    answer, status: 200
@@ -88,7 +88,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    header lines: 1
    body octets: 1000
    octets handed to the caller (on-chunk): 1000
-   octets the server had written (head included): 655401
+   octets the server had written (head included): 720937
    VmHWM growth, KiB: 48
 
 == lying: says 64 MiB, sends 1000, early size check on
@@ -109,13 +109,22 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    octets the server had written (head included): 1043
    VmHWM growth, KiB: 48
 
+== lying: says 1001, sends 1000, early size check on
+   failure: :TRANSFER-FAILURE
+   curl's code: 18
+   curl's message: "end of response with 1 bytes missing"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
+   VmHWM growth, KiB: 48
+
 == honest Content-Length, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: 23
    curl's message: "client returned ERROR on write of 13312 bytes"
    body octets curl delivered: 1050624
    octets handed to the caller (on-chunk): 1037312
-   octets the server had written (head included): 2949165
+   octets the server had written (head included): 2818093
    VmHWM growth, KiB: 2300
 
 == no Content-Length, 64 MiB, early size check off
@@ -124,17 +133,17 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 13312 bytes"
    body octets curl delivered: 1050624
    octets handed to the caller (on-chunk): 1037312
-   octets the server had written (head included): 2949139
+   octets the server had written (head included): 3604499
    VmHWM growth, KiB: 2296
 
 == chunked, 64 MiB, early size check off
    failure: :TOO-LARGE
    curl's code: 23
-   curl's message: "client returned ERROR on write of 7854 bytes"
-   body octets curl delivered: 1056430
+   curl's message: "client returned ERROR on write of 6018 bytes"
+   body octets curl delivered: 1054594
    octets handed to the caller (on-chunk): 1048576
-   octets the server had written (head included): 3539475
-   VmHWM growth, KiB: 2248
+   octets the server had written (head included): 3473939
+   VmHWM growth, KiB: 2264
 
 == honest Content-Length, exactly the limit, early size check off
    answer, status: 200
@@ -176,7 +185,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    body octets: 1048576
    octets handed to the caller (on-chunk): 1048576
    octets the server had written (head included): 1048772
-   VmHWM growth, KiB: 3292
+   VmHWM growth, KiB: 3296
 
 == chunked, the limit and one, early size check off
    failure: :TOO-LARGE
@@ -213,6 +222,15 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    octets the server had written (head included): 1043
    VmHWM growth, KiB: 48
 
+== lying: says 1001, sends 1000, early size check off
+   failure: :TRANSFER-FAILURE
+   curl's code: 18
+   curl's message: "end of response with 1 bytes missing"
+   body octets curl delivered: 1000
+   octets handed to the caller (on-chunk): 1000
+   octets the server had written (head included): 1041
+   VmHWM growth, KiB: 48
+
 == 10 MiB of header lines, early size check on
    failure: :TRANSFER-FAILURE
    curl's code: 56
@@ -237,7 +255,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "A value or data field grew larger than allowed"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 589824
+   octets the server had written (head included): 720896
    VmHWM growth, KiB: -200
 
 == 10 MiB of interim 100 responses, early size check on
@@ -246,7 +264,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Too large response headers: 307223 > 307200"
    body octets curl delivered: 0
    octets handed to the caller (on-chunk): 0
-   octets the server had written (head included): 2621440
+   octets the server had written (head included): 2686976
    VmHWM growth, KiB: 6192
 
 == 10 MiB of trailer lines after a chunked body, early size check on
@@ -255,7 +273,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "more than 16384 octets of trailers"
    body octets curl delivered: 5
    octets handed to the caller (on-chunk): 5
-   octets the server had written (head included): 589824
+   octets the server had written (head included): 655360
    VmHWM growth, KiB: 48
 
 == 16 MB of trailers: 4,000 lines of 4,000 octets, early size check on
@@ -269,8 +287,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == memory for a large body under a large limit, no on-chunk
    body octets: 300000000
-   VmHWM growth, KiB: 587952
+   VmHWM growth, KiB: 588080
    the growth for an octet of body: "2.01"
    where it goes: "once as it arrives, in segments, and once in the vector that is returned"
-VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit
+VERDICT 7 | pass | stopped at the limit with an honest Content-Length and with none, both ways; exactly the limit passes, one more is refused; the caller never got more than the limit; a body shorter than its Content-Length is refused
 [exit status 0]

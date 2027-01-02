@@ -4,14 +4,14 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == a dripping body, the multi way
    runs: 20
-   milliseconds from CANCEL! to return, in run order: (43.3d0 46.2d0 44.2d0
-                                                       41.8d0 39.1d0 37.0d0
-                                                       34.6d0 32.0d0 29.4d0
-                                                       28.1d0 25.4d0 23.2d0
-                                                       19.7d0 19.0d0 14.7d0
-                                                       12.9d0 10.1d0 8.4d0
-                                                       5.0d0 2.2d0)
-   milliseconds: min, median, max: (2.2d0 26.7d0 46.2d0)
+   milliseconds from CANCEL! to return, in run order: (38.9d0 45.9d0 44.2d0
+                                                       42.2d0 39.2d0 37.5d0
+                                                       34.5d0 31.6d0 30.3d0
+                                                       26.8d0 25.5d0 22.7d0
+                                                       20.1d0 17.8d0 15.1d0
+                                                       12.5d0 10.3d0 8.3d0
+                                                       5.7d0 3.1d0)
+   milliseconds: min, median, max: (3.1d0 26.1d0 45.9d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11
@@ -24,14 +24,14 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == a stalled body, the multi way
    runs: 20
-   milliseconds from CANCEL! to return, in run order: (48.6d0 46.1d0 44.1d0
-                                                       41.4d0 38.8d0 36.5d0
-                                                       34.2d0 32.1d0 29.3d0
-                                                       26.9d0 24.9d0 22.4d0
-                                                       19.7d0 17.1d0 14.8d0
-                                                       12.5d0 9.9d0 7.7d0 5.2d0
-                                                       2.9d0)
-   milliseconds: min, median, max: (2.9d0 25.9d0 48.6d0)
+   milliseconds from CANCEL! to return, in run order: (49.3d0 46.2d0 44.1d0
+                                                       42.6d0 40.7d0 36.8d0
+                                                       35.4d0 32.9d0 31.3d0
+                                                       28.1d0 26.9d0 23.1d0
+                                                       21.8d0 19.7d0 17.4d0
+                                                       15.0d0 12.1d0 11.3d0
+                                                       7.5d0 4.1d0)
+   milliseconds: min, median, max: (4.1d0 27.5d0 49.3d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3)
@@ -42,9 +42,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == a stalled body, just after curl's tick, the multi way
    runs: 5
-   milliseconds from CANCEL! to return, in run order: (48.8d0 46.9d0 45.0d0
-                                                       43.0d0 41.3d0)
-   milliseconds: min, median, max: (41.3d0 45.0d0 48.8d0)
+   milliseconds from CANCEL! to return, in run order: (1.6d0 48.1d0 46.7d0
+                                                       44.6d0 41.9d0)
+   milliseconds: min, median, max: (1.6d0 44.6d0 48.1d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3)
@@ -56,11 +56,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == TCP unanswered, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (50.1d0 45.1d0 40.1d0
-                                                       35.3d0 30.6d0 25.4d0
-                                                       20.9d0 16.1d0 11.2d0
-                                                       6.3d0)
-   milliseconds: min, median, max: (6.3d0 28.0d0 50.1d0)
+   milliseconds from CANCEL! to return, in run order: (0.2d0 45.5d0 41.3d0
+                                                       36.4d0 31.1d0 26.9d0
+                                                       22.1d0 17.8d0 13.6d0
+                                                       8.8d0)
+   milliseconds: min, median, max: (0.2d0 24.5d0 45.5d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -71,28 +71,28 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    TCP unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                    :CANCELLED
                                                                    :SECONDS-AFTER-CANCEL
-                                                                   5.36d-4
+                                                                   0.001312d0
                                                                    :TIMES-THE-FLAG-WAS-READ
                                                                    11
                                                                    :THE-FIRST-MS
                                                                    (0.6d0
-                                                                    50.6d0
+                                                                    50.7d0
                                                                     100.7d0
                                                                     150.7d0
-                                                                    200.8d0
-                                                                    250.9d0
-                                                                    300.9d0
-                                                                    351.0d0)
+                                                                    200.9d0
+                                                                    251.2d0
+                                                                    301.5d0
+                                                                    351.5d0)
                                                                    :LONGEST-GAP-MS
-                                                                   50.10000000000002d0)
+                                                                   50.30000000000001d0)
 
 == TLS handshake unanswered, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (0.2d0 45.2d0 40.3d0
-                                                       35.6d0 30.3d0 25.6d0
-                                                       20.8d0 16.0d0 10.9d0
-                                                       6.3d0)
-   milliseconds: min, median, max: (0.2d0 23.2d0 45.2d0)
+   milliseconds from CANCEL! to return, in run order: (0.2d0 46.2d0 41.1d0
+                                                       35.8d0 32.0d0 27.9d0
+                                                       23.1d0 18.4d0 11.3d0
+                                                       6.1d0)
+   milliseconds: min, median, max: (0.2d0 25.5d0 46.2d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -103,11 +103,11 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == no answer to the request, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (50.9d0 45.3d0 40.5d0
-                                                       35.7d0 30.6d0 25.7d0
-                                                       20.8d0 16.0d0 11.0d0
-                                                       6.2d0)
-   milliseconds: min, median, max: (6.2d0 28.2d0 50.9d0)
+   milliseconds from CANCEL! to return, in run order: (0.8d0 45.4d0 40.6d0
+                                                       35.4d0 30.4d0 25.6d0
+                                                       20.8d0 15.7d0 11.3d0
+                                                       5.9d0)
+   milliseconds: min, median, max: (0.8d0 23.2d0 45.4d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -119,14 +119,14 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == a body at full speed, the multi way
    runs: 10
    milliseconds from CANCEL! to return, in run order: (0.1d0 0.1d0 0.1d0 0.1d0
-                                                       0.3d0 0.1d0 0.1d0 0.2d0
+                                                       0.1d0 0.2d0 0.1d0 0.0d0
                                                        0.1d0 0.1d0)
-   milliseconds: min, median, max: (0.1d0 0.1d0 0.3d0)
+   milliseconds: min, median, max: (0.0d0 0.1d0 0.2d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
-   body octets delivered, each run: (2337792 4642816 8097792 10787328 24162304
-                                     34621440 34082816 55514396 70446048
-                                     35875840)
+   body octets delivered, each run: (4416512 5006582 8495104 11313168 15311872
+                                     17860608 34021888 39304192 43925504
+                                     66168144)
    address curl reports, first run: "127.0.0.1"
    descriptors and threads, first run, before and after: ((9 2) (9 2))
    runs whose descriptors and threads came back: 10
@@ -134,46 +134,46 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
    TLS handshake unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                              :CANCELLED
                                                                              :SECONDS-AFTER-CANCEL
-                                                                             8.85d-4
+                                                                             6.12d-4
                                                                              :TIMES-THE-FLAG-WAS-READ
                                                                              11
                                                                              :THE-FIRST-MS
-                                                                             (0.4d0
-                                                                              50.5d0
-                                                                              100.5d0
-                                                                              150.6d0
-                                                                              200.6d0
-                                                                              250.7d0
-                                                                              300.9d0
-                                                                              350.9d0)
+                                                                             (0.7d0
+                                                                              50.7d0
+                                                                              100.7d0
+                                                                              150.8d0
+                                                                              200.9d0
+                                                                              250.9d0
+                                                                              301.0d0
+                                                                              351.1d0)
                                                                              :LONGEST-GAP-MS
-                                                                             50.19999999999999d0)
+                                                                             50.10000000000002d0)
    a stalled body, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                    :CANCELLED
                                                                    :SECONDS-AFTER-CANCEL
-                                                                   7.36d-4
+                                                                   5.5d-4
                                                                    :TIMES-THE-FLAG-WAS-READ
                                                                    15
                                                                    :THE-FIRST-MS
-                                                                   (0.9d0 1.4d0
-                                                                    1.5d0 1.5d0
-                                                                    2.2d0
-                                                                    51.0d0
-                                                                    101.0d0
-                                                                    151.0d0)
+                                                                   (0.5d0 0.8d0
+                                                                    0.8d0 0.8d0
+                                                                    1.8d0
+                                                                    50.5d0
+                                                                    100.6d0
+                                                                    150.7d0)
                                                                    :LONGEST-GAP-MS
-                                                                   50.19999999999999d0)
-   processor time of 2 s of waiting, the multi way, ms: 24.8d0
+                                                                   50.10000000000002d0)
+   processor time of 2 s of waiting, the multi way, ms: 14.8d0
    easy and multi handles made and cleaned up in the whole probe: (103 103)
 
 == the worst time from CANCEL! to return, milliseconds
    | phase | multi | easy |
-   | a dripping body | 46.2d0 | not run |
-   | TCP unanswered | 50.1d0 | not run |
-   | TLS handshake unanswered | 45.2d0 | not run |
-   | no answer to the request | 50.9d0 | not run |
-   | a stalled body | 48.6d0 | not run |
-   | a stalled body, just after curl's tick | 48.8d0 | not run |
-   | a body at full speed | 0.3d0 | not run |
-VERDICT 11 | pass | every phase cancelled within a second, all freed; dripping body, 20 runs: worst 0.046 s from CANCEL! to return; 20 of 20 freed descriptors, threads and both handles; worst of every phase, ms: a dripping body 46.2d0, TCP unanswered 50.1d0, TLS handshake unanswered 45.2d0, no answer to the request 50.9d0, a stalled body 48.6d0, a stalled body, just after curl's tick 48.8d0, a body at full speed 0.3d0
+   | a dripping body | 45.9d0 | not run |
+   | TCP unanswered | 45.5d0 | not run |
+   | TLS handshake unanswered | 46.2d0 | not run |
+   | no answer to the request | 45.4d0 | not run |
+   | a stalled body | 49.3d0 | not run |
+   | a stalled body, just after curl's tick | 48.1d0 | not run |
+   | a body at full speed | 0.2d0 | not run |
+VERDICT 11 | pass | every phase cancelled within a second, all freed; dripping body, 20 runs: worst 0.046 s from CANCEL! to return; 20 of 20 freed descriptors, threads and both handles; worst of every phase, ms: a dripping body 45.9d0, TCP unanswered 45.5d0, TLS handshake unanswered 46.2d0, no answer to the request 45.4d0, a stalled body 49.3d0, a stalled body, just after curl's tick 48.1d0, a body at full speed 0.2d0
 [exit status 0]

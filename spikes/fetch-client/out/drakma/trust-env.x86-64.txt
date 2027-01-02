@@ -5,29 +5,29 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == no :ca-file
    :ca-file NIL, no variable set: ((:TLS-FAILURE
-                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X10D45C30) (SSL_get_error: 1). ERR_print_errors(): 0026B1029A750000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X23532C10) (SSL_get_error: 1). ERR_print_errors(): 00A6D60581700000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
    what curl says it trusts: NIL
    :ca-file NIL, SSL_CERT_FILE names the server's authority: ((:TLS-FAILURE
-                                                               "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X201B4C30) (SSL_get_error: 1). ERR_print_errors(): 0006434D0A750000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                               "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X01818C10) (SSL_get_error: 1). ERR_print_errors(): 00D6A91298760000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
    the same, raw: ((:ANSWER 200) :STILL-SET ("SSL_CERT_FILE"))
 
 == another authority in the environment; :ca-file is not the one that signed
    SSL_CERT_FILE names the authority that signed: ((:TLS-FAILURE
-                                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X30CFC740) (SSL_get_error: 1). ERR_print_errors(): 00F6CC5F2D780000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X157EF720) (SSL_get_error: 1). ERR_print_errors(): 00E698D32D7C0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
    SSL_CERT_FILE, and a server :ca-file did sign: ((:ANSWER 200))
    raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
-                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X1611F880) (SSL_get_error: 1). ERR_print_errors(): 0086718F4B7C0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X3214D860) (SSL_get_error: 1). ERR_print_errors(): 0056F031CB730000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
                                                 :STILL-SET ("SSL_CERT_FILE"))
    SSL_CERT_DIR names the authority that signed: ((:TLS-FAILURE
-                                                   "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X2C441740) (SSL_get_error: 1). ERR_print_errors(): 0086E876AA770000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                   "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X20486720) (SSL_get_error: 1). ERR_print_errors(): 00368A7528770000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
    SSL_CERT_DIR, and a server :ca-file did sign: ((:ANSWER 200))
    raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
-                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X21C8B7C0) (SSL_get_error: 1). ERR_print_errors(): 00C64A90CD730000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X33DCF7A0) (SSL_get_error: 1). ERR_print_errors(): 0026C4FF24750000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
                                                 :STILL-SET ("SSL_CERT_DIR"))
 
@@ -38,7 +38,7 @@ SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
 
 == observations: variables the binding leaves alone
    CURL_CA_BUNDLE names the authority that signed, :ca-file does not: ((:TLS-FAILURE
-                                                                        "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X23FF2740) (SSL_get_error: 1). ERR_print_errors(): 00269DB851710000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+                                                                        "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X13D8C720) (SSL_get_error: 1). ERR_print_errors(): 00A64AEBB5740000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
 SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
    GNUTLS_SYSTEM_PRIORITY_FILE names a file that disables TLS 1.2 and 1.3: ((:ANSWER
                                                                              200))

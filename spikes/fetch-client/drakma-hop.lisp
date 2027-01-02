@@ -29,7 +29,7 @@
 ;;;;   userinfo refused          adapter: puri reads it as a part of the host
 ;;;;   the Host field of an      adapter, over a supported interface (puri's URI): Drakma
 ;;;;   IPv6 address              writes it without the brackets
-;;;;   no proxy                  the client's own: it reads no variable
+;;;;   no proxy                  adapter: the connection is made. Alone Drakma reads no variable
 ;;;;   interim responses         the client's own for 100, adapter for the others
 ;;;;   every header field        adapter: Drakma drops a field whose name is no keyword yet
 ;;;;

@@ -5,7 +5,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 304
    headers: (("etag" . "\"v1\"") ("content-length" . "5000"))
    body octets: 0
-   connected to: ("127.0.0.1" 33145)
+   connected to: ("127.0.0.1" 40167)
    used a proxy: NIL
    the request: ("REQUEST 1 GET /feed HTTP/1.1" "HEADER 1 User-Agent: spike"
                  "HEADER 1 Host: site.test" "HEADER 1 Accept: */*"
@@ -19,7 +19,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
    answer, status: 304
    headers: (("content-length" . "5"))
    body octets: 0
-   connected to: ("127.0.0.1" 46399)
+   connected to: ("127.0.0.1" 46389)
    used a proxy: NIL
 
 == fields the hop refuses

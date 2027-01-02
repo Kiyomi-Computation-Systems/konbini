@@ -1,12 +1,12 @@
-;;;; The four faults that the predecessor's fetcher is said to have met in Dexador
+;;;; The four faults that the predecessor is said to have met in Dexador
 ;;;; (QUESTION.org, "Why these candidates"), for the version the predecessor pins and
 ;;;; for the current one: each with Dexador alone, called with the predecessor's
 ;;;; arguments, and then with the adapter.
 ;;;;
-;;;; The predecessor's call is a GET with :HEADERS, :MAX-REDIRECTS 0, :FORCE-BINARY NIL,
-;;;; :CONNECT-TIMEOUT and :READ-TIMEOUT. Each version is dexador-faults-child.lisp in a
-;;;; process of its own. No verdict: the four are findings. The judged probes ran with
-;;;; the current version.
+;;;; "Called with the predecessor's arguments" is: a GET that follows no redirect, takes
+;;;; text where the response is text, and has a limit for the connection and one for each
+;;;; read. Each version is dexador-faults-child.lisp in a process of its own. No verdict:
+;;;; the four are findings. The judged probes ran with the current version.
 ;;;;
 ;;;; Both versions run over the cl+ssl, usocket and fast-http that this project pins,
 ;;;; which are newer than the predecessor's.

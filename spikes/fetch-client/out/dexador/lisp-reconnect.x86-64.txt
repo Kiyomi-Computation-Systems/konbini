@@ -23,7 +23,7 @@ $ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/co
 == the hop
    closed at once: (:ENDING
                     (:TRANSFER-FAILURE
-                     "Error in SB-POSIX:READ: Connection reset by peer (104)")
+                     "the connection ended before the head did")
                     :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
    closed after the request: (:ENDING
                               (:TRANSFER-FAILURE

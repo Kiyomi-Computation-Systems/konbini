@@ -3,14 +3,14 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a dripping body, the multi way
    runs: 20
-   milliseconds from CANCEL! to return, in run order: (0.3d0 47.7d0 45.8d0
-                                                       43.1d0 41.0d0 38.0d0
-                                                       36.3d0 33.7d0 31.5d0
-                                                       29.1d0 26.7d0 24.2d0
-                                                       22.0d0 18.8d0 17.3d0
-                                                       14.7d0 12.3d0 9.9d0
-                                                       7.6d0 5.0d0)
-   milliseconds: min, median, max: (0.3d0 25.4d0 47.7d0)
+   milliseconds from CANCEL! to return, in run order: (0.2d0 47.9d0 45.7d0
+                                                       43.2d0 40.9d0 38.2d0
+                                                       36.2d0 33.5d0 31.5d0
+                                                       28.7d0 26.4d0 24.0d0
+                                                       22.0d0 19.4d0 17.2d0
+                                                       14.8d0 12.5d0 10.0d0
+                                                       7.8d0 5.2d0)
+   milliseconds: min, median, max: (0.2d0 25.2d0 47.9d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (1 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11
@@ -22,9 +22,9 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a dripping body, the easy way
    runs: 5
-   milliseconds from CANCEL! to return, in run order: (0.2d0 91.0d0 81.2d0
-                                                       71.9d0 62.3d0)
-   milliseconds: min, median, max: (0.2d0 71.9d0 91.0d0)
+   milliseconds from CANCEL! to return, in run order: (0.3d0 91.1d0 81.5d0
+                                                       72.0d0 61.7d0)
+   milliseconds: min, median, max: (0.3d0 72.0d0 91.1d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (2 5 7 9 11)
@@ -36,14 +36,14 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a stalled body, the multi way
    runs: 20
-   milliseconds from CANCEL! to return, in run order: (0.7d0 48.7d0 46.7d0
-                                                       44.5d0 42.2d0 40.3d0
-                                                       37.8d0 35.7d0 33.7d0
-                                                       31.1d0 29.3d0 27.0d0
-                                                       24.7d0 22.1d0 20.6d0
-                                                       18.5d0 16.4d0 14.4d0
-                                                       11.7d0 9.7d0)
-   milliseconds: min, median, max: (0.7d0 28.2d0 48.7d0)
+   milliseconds from CANCEL! to return, in run order: (0.7d0 48.9d0 46.8d0
+                                                       44.6d0 42.5d0 40.4d0
+                                                       38.1d0 36.1d0 33.9d0
+                                                       31.6d0 29.6d0 27.5d0
+                                                       24.9d0 23.2d0 20.8d0
+                                                       18.9d0 16.7d0 14.7d0
+                                                       12.5d0 10.2d0)
+   milliseconds: min, median, max: (0.7d0 28.6d0 48.9d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3 3)
@@ -54,11 +54,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a stalled body, the easy way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (905.2d0 800.2d0 695.2d0
-                                                       589.1d0 485.1d0 380.2d0
-                                                       275.1d0 169.5d0 65.2d0
-                                                       965.3d0)
-   milliseconds: min, median, max: (65.2d0 537.1d0 965.3d0)
+   milliseconds from CANCEL! to return, in run order: (905.2d0 800.2d0 695.1d0
+                                                       590.1d0 485.1d0 380.1d0
+                                                       275.1d0 170.2d0 65.1d0
+                                                       965.2d0)
+   milliseconds: min, median, max: (65.1d0 537.6d0 965.2d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3 3 3 3 3 3)
@@ -69,9 +69,9 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a stalled body, just after curl's tick, the multi way
    runs: 5
-   milliseconds from CANCEL! to return, in run order: (5.7d0 3.8d0 1.4d0 50.0d0
-                                                       48.1d0)
-   milliseconds: min, median, max: (1.4d0 5.7d0 50.0d0)
+   milliseconds from CANCEL! to return, in run order: (5.7d0 3.7d0 1.9d0 48.4d0
+                                                       44.1d0)
+   milliseconds: min, median, max: (1.9d0 5.7d0 48.4d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3)
@@ -82,10 +82,10 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a stalled body, just after curl's tick, the easy way
    runs: 5
-   milliseconds from CANCEL! to return, in run order: (4.1d0 2.1d0 1004.8d0
-                                                       1003.2d0 1001.1d0)
-   milliseconds: min, median, max: (2.1d0 1001.1d0 1004.8d0)
-   runs over one second: 3
+   milliseconds from CANCEL! to return, in run order: (1001.2d0 999.3d0 997.3d0
+                                                       995.3d0 993.2d0)
+   milliseconds: min, median, max: (993.2d0 997.3d0 1001.2d0)
+   runs over one second: 1
    outcomes: (:CANCELLED)
    body octets delivered, each run: (3 3 3 3 3)
    address curl reports, first run: "127.0.0.1"
@@ -96,11 +96,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == TCP unanswered, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (0.3d0 45.6d0 40.8d0
-                                                       35.9d0 31.1d0 26.4d0
-                                                       21.6d0 16.8d0 11.9d0
-                                                       7.3d0)
-   milliseconds: min, median, max: (0.3d0 24.0d0 45.6d0)
+   milliseconds from CANCEL! to return, in run order: (0.6d0 46.0d0 41.2d0
+                                                       36.5d0 31.4d0 26.6d0
+                                                       21.8d0 17.3d0 12.3d0
+                                                       7.6d0)
+   milliseconds: min, median, max: (0.6d0 24.2d0 46.0d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -111,9 +111,9 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == TCP unanswered, the easy way
    runs: 4
-   milliseconds from CANCEL! to return, in run order: (2902.3d0 2639.0d0
-                                                       2377.3d0 2113.9d0)
-   milliseconds: min, median, max: (2113.9d0 2508.2d0 2902.3d0)
+   milliseconds from CANCEL! to return, in run order: (2902.3d0 2640.1d0
+                                                       2377.5d0 2114.9d0)
+   milliseconds: min, median, max: (2114.9d0 2508.8d0 2902.3d0)
    runs over one second: 4
    outcomes: (:DEADLINE)
    body octets delivered, each run: (0 0 0 0)
@@ -124,37 +124,37 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    TCP unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                    :CANCELLED
                                                                    :SECONDS-AFTER-CANCEL
-                                                                   0.001184d0
+                                                                   0.001122d0
                                                                    :TIMES-THE-FLAG-WAS-READ
                                                                    12
                                                                    :THE-FIRST-MS
-                                                                   (0.6d0 0.8d0
-                                                                    51.0d0
-                                                                    101.1d0
-                                                                    151.2d0
-                                                                    201.3d0
-                                                                    251.4d0
-                                                                    301.5d0)
+                                                                   (0.6d0 0.7d0
+                                                                    50.9d0
+                                                                    101.0d0
+                                                                    151.1d0
+                                                                    201.2d0
+                                                                    251.3d0
+                                                                    301.4d0)
                                                                    :LONGEST-GAP-MS
-                                                                   50.2d0)
+                                                                   50.200000000000045d0)
    TCP unanswered, the easy way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                   :DEADLINE
                                                                   :SECONDS-AFTER-CANCEL
-                                                                  2.502304d0
+                                                                  2.502261d0
                                                                   :TIMES-THE-FLAG-WAS-READ
                                                                   1
                                                                   :THE-FIRST-MS
-                                                                  (0.5d0)
+                                                                  (0.3d0)
                                                                   :LONGEST-GAP-MS
                                                                   0)
 
 == TLS handshake unanswered, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (0.4d0 46.1d0 41.2d0
-                                                       36.4d0 31.8d0 26.7d0
-                                                       22.8d0 18.2d0 13.6d0
-                                                       8.1d0)
-   milliseconds: min, median, max: (0.4d0 24.7d0 46.1d0)
+   milliseconds from CANCEL! to return, in run order: (0.5d0 46.1d0 41.2d0
+                                                       36.5d0 31.5d0 26.9d0
+                                                       22.0d0 17.3d0 12.4d0
+                                                       7.5d0)
+   milliseconds: min, median, max: (0.5d0 24.4d0 46.1d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -166,8 +166,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 == TLS handshake unanswered, the easy way
    runs: 4
    milliseconds from CANCEL! to return, in run order: (2902.7d0 2640.2d0
-                                                       2377.2d0 2114.7d0)
-   milliseconds: min, median, max: (2114.7d0 2508.7d0 2902.7d0)
+                                                       2377.8d0 2115.2d0)
+   milliseconds: min, median, max: (2115.2d0 2509.0d0 2902.7d0)
    runs over one second: 4
    outcomes: (:DEADLINE)
    body octets delivered, each run: (0 0 0 0)
@@ -178,11 +178,11 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == no answer to the request, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (0.3d0 45.8d0 40.8d0
-                                                       35.9d0 31.0d0 26.2d0
-                                                       21.2d0 16.6d0 13.1d0
-                                                       7.3d0)
-   milliseconds: min, median, max: (0.3d0 23.7d0 45.8d0)
+   milliseconds from CANCEL! to return, in run order: (0.4d0 45.7d0 40.8d0
+                                                       36.1d0 31.2d0 26.5d0
+                                                       21.3d0 16.5d0 12.9d0
+                                                       7.6d0)
+   milliseconds: min, median, max: (0.4d0 23.9d0 45.7d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0 0 0 0 0 0 0)
@@ -193,9 +193,9 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == no answer to the request, the easy way
    runs: 4
-   milliseconds from CANCEL! to return, in run order: (901.2d0 638.1d0 376.3d0
-                                                       113.8d0)
-   milliseconds: min, median, max: (113.8d0 507.2d0 901.2d0)
+   milliseconds from CANCEL! to return, in run order: (901.4d0 638.7d0 376.6d0
+                                                       114.1d0)
+   milliseconds: min, median, max: (114.1d0 507.6d0 901.4d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
    body octets delivered, each run: (0 0 0 0)
@@ -206,15 +206,15 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a body at full speed, the multi way
    runs: 10
-   milliseconds from CANCEL! to return, in run order: (0.5d0 0.1d0 0.4d0 0.3d0
-                                                       0.5d0 0.2d0 0.1d0 0.3d0
-                                                       0.4d0 0.3d0)
-   milliseconds: min, median, max: (0.1d0 0.3d0 0.5d0)
+   milliseconds from CANCEL! to return, in run order: (0.1d0 0.3d0 0.5d0 0.2d0
+                                                       0.6d0 0.1d0 0.2d0 0.1d0
+                                                       0.1d0 0.3d0)
+   milliseconds: min, median, max: (0.1d0 0.2d0 0.6d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
-   body octets delivered, each run: (2702336 4909056 8846336 11021312 20913500
-                                     21017600 34477056 36198798 46699520
-                                     32874496)
+   body octets delivered, each run: (3401728 5368832 10465280 12701696 14353408
+                                     19970560 34621440 37238784 48383534
+                                     37081088)
    address curl reports, first run: "127.0.0.1"
    descriptors and threads, first run, before and after: ((9 2) (9 2))
    runs whose descriptors and threads came back: 10
@@ -222,12 +222,12 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a body at full speed, the easy way
    runs: 5
-   milliseconds from CANCEL! to return, in run order: (0.2d0 0.3d0 0.3d0 0.2d0
-                                                       0.4d0)
-   milliseconds: min, median, max: (0.2d0 0.3d0 0.4d0)
+   milliseconds from CANCEL! to return, in run order: (0.2d0 0.1d0 0.2d0 0.3d0
+                                                       0.3d0)
+   milliseconds: min, median, max: (0.1d0 0.2d0 0.3d0)
    runs over one second: 0
    outcomes: (:CANCELLED)
-   body octets delivered, each run: (3628032 7257088 10093056 13626880 16825728)
+   body octets delivered, each run: (4892672 6908928 9241088 13828096 15322112)
    address curl reports, first run: "127.0.0.1"
    descriptors and threads, first run, before and after: ((9 2) (9 2))
    runs whose descriptors and threads came back: 5
@@ -235,69 +235,69 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    TLS handshake unanswered, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                              :CANCELLED
                                                                              :SECONDS-AFTER-CANCEL
-                                                                             0.002006d0
+                                                                             0.001988d0
                                                                              :TIMES-THE-FLAG-WAS-READ
                                                                              13
                                                                              :THE-FIRST-MS
-                                                                             (0.6d0
+                                                                             (0.4d0
+                                                                              0.5d0
                                                                               0.7d0
-                                                                              1.0d0
-                                                                              51.4d0
-                                                                              101.5d0
-                                                                              151.7d0
-                                                                              201.8d0
-                                                                              251.9d0)
+                                                                              51.0d0
+                                                                              101.2d0
+                                                                              151.4d0
+                                                                              201.5d0
+                                                                              251.7d0)
                                                                              :LONGEST-GAP-MS
-                                                                             50.4d0)
+                                                                             50.3d0)
    a stalled body, the multi way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                    :CANCELLED
                                                                    :SECONDS-AFTER-CANCEL
-                                                                   0.002373d0
+                                                                   0.002626d0
                                                                    :TIMES-THE-FLAG-WAS-READ
                                                                    52
                                                                    :THE-FIRST-MS
-                                                                   (0.4d0 0.5d0
+                                                                   (0.5d0 0.6d0
                                                                     0.7d0 0.7d0
-                                                                    0.7d0 0.7d0
-                                                                    0.7d0
-                                                                    0.7d0)
+                                                                    0.7d0 0.8d0
+                                                                    0.8d0
+                                                                    0.8d0)
                                                                    :LONGEST-GAP-MS
-                                                                   50.10000000000002d0)
-   processor time of 2 s of waiting, the multi way, ms: 3.8d0
+                                                                   50.19999999999999d0)
+   processor time of 2 s of waiting, the multi way, ms: 4.5d0
    TLS handshake unanswered, the easy way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                             :DEADLINE
                                                                             :SECONDS-AFTER-CANCEL
-                                                                            2.502425d0
+                                                                            2.50258d0
                                                                             :TIMES-THE-FLAG-WAS-READ
                                                                             1
                                                                             :THE-FIRST-MS
-                                                                            (1.1d0)
+                                                                            (1.2d0)
                                                                             :LONGEST-GAP-MS
                                                                             0)
    a stalled body, the easy way, CANCEL! at 0.5 s, deadline 3 s: (:OUTCOME
                                                                   :CANCELLED
                                                                   :SECONDS-AFTER-CANCEL
-                                                                  0.50206d0
+                                                                  0.502482d0
                                                                   :TIMES-THE-FLAG-WAS-READ
                                                                   12
                                                                   :THE-FIRST-MS
-                                                                  (0.9d0 1.2d0
+                                                                  (0.8d0 1.2d0
                                                                    1.2d0 1.3d0
                                                                    1.3d0 1.3d0
                                                                    1.3d0 1.3d0)
                                                                   :LONGEST-GAP-MS
-                                                                  1000.6d0)
-   processor time of 2 s of waiting, the easy way, ms: 0.8d0
+                                                                  1001.0999999999999d0)
+   processor time of 2 s of waiting, the easy way, ms: 1.1d0
    easy and multi handles made and cleaned up in the whole probe: (225 225)
 
 == the worst time from CANCEL! to return, milliseconds
    | phase | multi | easy |
-   | a dripping body | 47.7d0 | 91.0d0 |
-   | TCP unanswered | 45.6d0 | 2902.3d0 |
+   | a dripping body | 47.9d0 | 91.1d0 |
+   | TCP unanswered | 46.0d0 | 2902.3d0 |
    | TLS handshake unanswered | 46.1d0 | 2902.7d0 |
-   | no answer to the request | 45.8d0 | 901.2d0 |
-   | a stalled body | 48.7d0 | 965.3d0 |
-   | a stalled body, just after curl's tick | 50.0d0 | 1004.8d0 |
-   | a body at full speed | 0.5d0 | 0.4d0 |
-VERDICT 11 | pass | every phase cancelled within a second, all freed; dripping body, 20 runs: worst 0.048 s from CANCEL! to return; 20 of 20 freed descriptors, threads and both handles; worst of every phase, ms: a dripping body 47.7d0, TCP unanswered 45.6d0, TLS handshake unanswered 46.1d0, no answer to the request 45.8d0, a stalled body 48.7d0, a stalled body, just after curl's tick 50.0d0, a body at full speed 0.5d0
+   | no answer to the request | 45.7d0 | 901.4d0 |
+   | a stalled body | 48.9d0 | 965.2d0 |
+   | a stalled body, just after curl's tick | 48.4d0 | 1001.2d0 |
+   | a body at full speed | 0.6d0 | 0.3d0 |
+VERDICT 11 | pass | every phase cancelled within a second, all freed; dripping body, 20 runs: worst 0.048 s from CANCEL! to return; 20 of 20 freed descriptors, threads and both handles; worst of every phase, ms: a dripping body 47.9d0, TCP unanswered 46.0d0, TLS handshake unanswered 46.1d0, no answer to the request 45.7d0, a stalled body 48.9d0, a stalled body, just after curl's tick 48.4d0, a body at full speed 0.6d0
 [exit status 0]

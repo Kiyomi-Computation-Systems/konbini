@@ -4,7 +4,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == an endless chunk extension, a limit of 1000, early size check on
    failure: (:TOO-LARGE NIL "a chunk-size line of more than 16384 octets")
-   seconds: 0.0398d0
+   seconds: 0.04987d0
    the cap on the wire: 339680
    octets the hop counted: 32768
    octets the server had written: 2621491
@@ -12,29 +12,29 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == a gzip stream of empty blocks, a limit of 1000000, early size check on
    failure: (:TOO-LARGE NIL
              "more than 12327680 octets on the wire for a body of at most 1000000")
-   seconds: 0.253402d0
+   seconds: 0.413074d0
    the cap on the wire: 12327680
    octets the hop counted: 12337017
    octets the server had written: 12386168
 
 == an endless chunk extension, a limit of 1000, early size check off
    failure: (:TOO-LARGE NIL "a chunk-size line of more than 16384 octets")
-   seconds: 0.006033d0
+   seconds: 0.006007d0
    the cap on the wire: 339680
-   octets the hop counted: 32768
+   octets the hop counted: 32815
    octets the server had written: 2621491
 
 == a gzip stream of empty blocks, a limit of 1000000, early size check off
    failure: (:TOO-LARGE NIL
              "more than 12327680 octets on the wire for a body of at most 1000000")
-   seconds: 0.249037d0
+   seconds: 0.878046d0
    the cap on the wire: 12327680
    octets the hop counted: 12337017
    octets the server had written: 12386168
 
 == an honest body in chunks of one octet, a limit of 200000, early size check on
    answer, status and body octets: (200 200000)
-   seconds: 0.142539d0
+   seconds: 0.33626d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -42,7 +42,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == an honest body in chunks of one octet, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.149373d0
+   seconds: 0.445447d0
    the cap on the wire: 2727680
    octets the hop counted: 1200052
    octets the server had written: 1200052
@@ -50,7 +50,7 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == an honest body, each octet deflated, flushed and chunked alone, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.163535d0
+   seconds: 0.419981d0
    the cap on the wire: 2727680
    octets the hop counted: 2400116
    octets the server had written: 2400116
@@ -60,16 +60,16 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check on
    failure: (:TOO-LARGE NIL "Content-Length is more than the limit")
-   seconds: 0.008661d0
+   seconds: 0.00754d0
    the cap on the wire: 2727680
    octets the hop counted: 67
-   octets the server had written: 131139
+   octets the server had written: 196675
    octets on the wire for an octet of body: "0.00"
    came back whole, early size check on: NIL
 
 == an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check off
    answer, status and body octets: (200 200000)
-   seconds: 0.009515d0
+   seconds: 0.011329d0
    the cap on the wire: 2727680
    octets the hop counted: 200120
    octets the server had written: 200120

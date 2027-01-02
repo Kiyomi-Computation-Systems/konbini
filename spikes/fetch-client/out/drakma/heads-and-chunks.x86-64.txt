@@ -4,43 +4,43 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 
 == whatever a first transfer allocates
    ending: (:ANSWER 200 :OCTETS 2)
-   seconds: 0.039353d0
-   VmHWM growth, KiB: 21600
-   taken from the Lisp heap, KiB: 21514
+   seconds: 0.042066d0
+   VmHWM growth, KiB: 21668
+   taken from the Lisp heap, KiB: 21620
 
 == a header line without end
    ending: (:TOO-LARGE "more than 307200 octets of heads")
-   seconds: 0.019385d0
-   VmHWM growth, KiB: 2812
-   taken from the Lisp heap, KiB: 2723
+   seconds: 0.025773d0
+   VmHWM growth, KiB: 2820
+   taken from the Lisp heap, KiB: 2755
 
 == a head without end: 64 MB of lines
    ending: (:TOO-LARGE "more than 307200 octets of heads")
-   seconds: 0.032883d0
+   seconds: 0.029444d0
    VmHWM growth, KiB: 7492
    taken from the Lisp heap, KiB: 6905
 
 == interim heads without end
    ending: (:TOO-LARGE "more than 20 interim heads")
-   seconds: 0.009534d0
+   seconds: 0.006627d0
    VmHWM growth, KiB: 96
    taken from the Lisp heap, KiB: 96
 
 == a chunk that says 400 MB, and nothing after it
    ending: (:TOO-LARGE "a chunk of more than 1048576 octets")
-   seconds: 0.007518d0
+   seconds: 0.007417d0
    VmHWM growth, KiB: 80
    taken from the Lisp heap, KiB: 81
 
 == a chunk that says 2^60 octets
    ending: (:TOO-LARGE "a chunk of more than 1048576 octets")
-   seconds: 0.006192d0
+   seconds: 0.007509d0
    VmHWM growth, KiB: 80
    taken from the Lisp heap, KiB: 81
 
 == honest: an extension on each of 20,000 chunks
    ending: (:ANSWER 200 :OCTETS 20000)
-   seconds: 0.032778d0
+   seconds: 0.031099d0
    VmHWM growth, KiB: 2064
    taken from the Lisp heap, KiB: 2016
 
@@ -72,5 +72,5 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
                             "Status code in \"HTTP/1.1 abc\" is not an integer.")
 
 == conclusion
-VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on every chunk is no hindrance
+VERDICT 7 | pass | a header line, a head and interim heads without end and chunks that say 400 MB and 2^60 end the hop with little memory used; an extension on each of 20,000 chunks costs no more, and the body comes whole
 [exit status 0]

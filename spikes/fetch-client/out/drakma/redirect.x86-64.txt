@@ -7,9 +7,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == status 301
    answer, status: 301
    headers: (("content-length" . "0") ("connection" . "close")
-             ("location" . "http://127.0.0.3:46321/next"))
+             ("location" . "http://127.0.0.3:36557/next"))
    body octets: 0
-   connected to: ("127.0.0.2" 35651)
+   connected to: ("127.0.0.2" 43811)
    used a proxy: NIL
    first server's requests: 1
    first server's first and last request: ("REQUEST 1 GET /start HTTP/1.1"
@@ -19,9 +19,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == status 302
    answer, status: 302
    headers: (("content-length" . "0") ("connection" . "close")
-             ("location" . "http://127.0.0.3:46321/next"))
+             ("location" . "http://127.0.0.3:36557/next"))
    body octets: 0
-   connected to: ("127.0.0.2" 41087)
+   connected to: ("127.0.0.2" 46027)
    used a proxy: NIL
    first server's requests: 1
    first server's first and last request: ("REQUEST 1 GET /start HTTP/1.1"
@@ -31,9 +31,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == status 303
    answer, status: 303
    headers: (("content-length" . "0") ("connection" . "close")
-             ("location" . "http://127.0.0.3:46321/next"))
+             ("location" . "http://127.0.0.3:36557/next"))
    body octets: 0
-   connected to: ("127.0.0.2" 43531)
+   connected to: ("127.0.0.2" 44583)
    used a proxy: NIL
    first server's requests: 1
    first server's first and last request: ("REQUEST 1 GET /start HTTP/1.1"
@@ -43,9 +43,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == status 307
    answer, status: 307
    headers: (("content-length" . "0") ("connection" . "close")
-             ("location" . "http://127.0.0.3:46321/next"))
+             ("location" . "http://127.0.0.3:36557/next"))
    body octets: 0
-   connected to: ("127.0.0.2" 44017)
+   connected to: ("127.0.0.2" 37751)
    used a proxy: NIL
    first server's requests: 1
    first server's first and last request: ("REQUEST 1 GET /start HTTP/1.1"
@@ -55,9 +55,9 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
 == status 308
    answer, status: 308
    headers: (("content-length" . "0") ("connection" . "close")
-             ("location" . "http://127.0.0.3:46321/next"))
+             ("location" . "http://127.0.0.3:36557/next"))
    body octets: 0
-   connected to: ("127.0.0.2" 37211)
+   connected to: ("127.0.0.2" 46637)
    used a proxy: NIL
    first server's requests: 1
    first server's first and last request: ("REQUEST 1 GET /start HTTP/1.1"
@@ -72,17 +72,17 @@ $ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/com
                                              "location" "next?a=1"
                                              :FIRST-SERVER-REQUESTS 1
                                              :SECOND-SERVER-CONNECTIONS 0)
-   HTTP/1.1 302 Found / Location: //127.0.0.3:46321/next: (:STATUS 302 :FAILURE
+   HTTP/1.1 302 Found / Location: //127.0.0.3:36557/next: (:STATUS 302 :FAILURE
                                                            NIL "location"
-                                                           "//127.0.0.3:46321/next"
+                                                           "//127.0.0.3:36557/next"
                                                            :FIRST-SERVER-REQUESTS
                                                            1
                                                            :SECOND-SERVER-CONNECTIONS
                                                            0)
-   HTTP/1.1 200 OK / Refresh: 0; url=http://127.0.0.3:46321/next: (:STATUS 200
+   HTTP/1.1 200 OK / Refresh: 0; url=http://127.0.0.3:36557/next: (:STATUS 200
                                                                    :FAILURE NIL
                                                                    "refresh"
-                                                                   "0; url=http://127.0.0.3:46321/next"
+                                                                   "0; url=http://127.0.0.3:36557/next"
                                                                    :FIRST-SERVER-REQUESTS
                                                                    1
                                                                    :SECOND-SERVER-CONNECTIONS
