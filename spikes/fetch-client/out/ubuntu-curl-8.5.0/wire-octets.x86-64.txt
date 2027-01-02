@@ -1,0 +1,89 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/wire-octets.lisp
+   SPIKE_BREAK: NIL
+
+== an endless chunk extension, a limit of 1000, early size check on
+   failure: (:DEADLINE 28
+             "Operation timed out after 4000 milliseconds with 0 bytes received")
+   seconds: 4.001152d0
+   the cap on the wire: 339680
+   octets the hop counted: 47
+   octets the server had written: 5293408307
+
+== a gzip stream of empty blocks, a limit of 1000000, early size check on
+   failure: (:TOO-LARGE 63
+             "Exceeded the maximum allowed file size (1000000) with 1000000 bytes")
+   seconds: 0.02209d0
+   the cap on the wire: 12327680
+   octets the hop counted: 1015846
+   octets the server had written: 1048613
+
+== an endless chunk extension, a limit of 1000, early size check off
+   failure: (:DEADLINE 28
+             "Operation timed out after 4000 milliseconds with 0 bytes received")
+   seconds: 3.999347d0
+   the cap on the wire: 339680
+   octets the hop counted: 47
+   octets the server had written: 5407309875
+
+== a gzip stream of empty blocks, a limit of 1000000, early size check off
+   failure: (:TOO-LARGE 42
+             "more than 12327680 octets on the wire for a body of at most 1000000")
+   seconds: 0.217616d0
+   the cap on the wire: 12327680
+   octets the hop counted: 12386168
+   octets the server had written: 12451703
+
+== an honest body in chunks of one octet, a limit of 200000, early size check on
+   answer, status and body octets: (200 200000)
+   seconds: 0.026865d0
+   the cap on the wire: 2727680
+   octets the hop counted: 200047
+   octets the server had written: 1200052
+   octets on the wire for an octet of body: "1.00"
+
+== an honest body in chunks of one octet, a limit of 200000, early size check off
+   answer, status and body octets: (200 200000)
+   seconds: 0.02233d0
+   the cap on the wire: 2727680
+   octets the hop counted: 200047
+   octets the server had written: 1200052
+   octets on the wire for an octet of body: "1.00"
+
+== an honest body, each octet deflated, flushed and chunked alone, a limit of 200000, early size check off
+   answer, status and body octets: (200 200000)
+   seconds: 0.042882d0
+   the cap on the wire: 2727680
+   octets the hop counted: 1400091
+   octets the server had written: 2400116
+   octets on the wire for an octet of body: "7.00"
+
+== observations: a body within the limit that is larger compressed
+
+== an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check on
+   failure: (:TOO-LARGE 63 "Maximum file size exceeded")
+   seconds: 0.005005d0
+   the cap on the wire: 2727680
+   octets the hop counted: 65
+   octets the server had written: 131139
+   octets on the wire for an octet of body: "0.00"
+   came back whole, early size check on: NIL
+
+== an honest body of octets that do not compress, as gzip sends it, a limit of 200000, early size check off
+   answer, status and body octets: (200 200000)
+   seconds: 0.00591d0
+   the cap on the wire: 2727680
+   octets the hop counted: 200120
+   octets the server had written: 200120
+   octets on the wire for an octet of body: "1.00"
+   came back whole, early size check off: T
+
+== what the debug callback costs, a body of 1,000,000,000 octets
+   seconds with it, five times: (0.979465d0 0.960308d0 1.035359d0 0.98134d0
+                                 0.949344d0)
+   seconds without it, five times: (0.956204d0 0.953968d0 0.962934d0 0.982977d0
+                                    0.994139d0)
+   medians: (0.979465d0 0.962934d0)
+
+== conclusion
+VERDICT 7 | fail | not stopped at the cap on the wire: an endless chunk extension (early check on), an endless chunk extension (early check off); 
+[exit status 0]

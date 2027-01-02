@@ -1,0 +1,36 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/proxy-env.lisp
+
+== the environment
+   SPIKE_BREAK: ""
+   curl is initialized already: NIL
+   C getenv before the hops: (("http_proxy" "http://127.0.0.4:34127")
+                              ("https_proxy" "http://127.0.0.4:34127")
+                              ("HTTP_PROXY" "http://127.0.0.4:34127")
+                              ("HTTPS_PROXY" "http://127.0.0.4:34127")
+                              ("ALL_PROXY" "http://127.0.0.4:34127")
+                              ("all_proxy" "http://127.0.0.4:34127")
+                              ("NO_PROXY" "unrelated.invalid")
+                              ("no_proxy" "unrelated.invalid"))
+
+== http
+   answer, status: 200
+   headers: (("content-length" . "6"))
+   body octets: 6
+   connected to: ("127.0.0.2" 33363)
+   used a proxy: NIL
+   connections to the proxy: 0
+   the proxy's requests so far: NIL
+
+== https
+   answer, status: 200
+   headers: (("content-type" . "text/html"))
+   body octets: 5297
+   connected to: ("127.0.0.2" 46325)
+   used a proxy: NIL
+   connections to the proxy: 0
+   the proxy's requests so far: NIL
+
+== control: the proxy does record a connection
+   connections recorded for one direct fetch: 1
+VERDICT 10 | pass | http went to the chosen address, proxy untouched; https went to the chosen address, proxy untouched
+[exit status 0]

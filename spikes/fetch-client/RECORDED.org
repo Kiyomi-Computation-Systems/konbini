@@ -1,0 +1,387 @@
+#+title: Spike 7: facts for "What is recorded, not decided"
+
+Gathered 2027-01-01. Nothing was built. "Container" is =spikes/fetch-client/env=
+at the channel commit of =channels.scm= (b532aa7). All measurements are x86-64
+only; arm64 was not measured.
+
+* 1. Configure flags for a build with HTTP and HTTPS only
+
+Source: =configure.ac=, =m4/curl-confopts.m4= and =docs/INSTALL.md= at the tag
+=curl-8_20_0= (github.com/curl/curl), read as text; these hold the =configure
+--help= strings. "Listed" means the option is declared there. No flag was tried
+in a build. Autoconf only warns about an unknown option, so a build log has to
+be checked for that.
+
+** Protocols
+
+| Flag | Removes | Note |
+|------+---------+------|
+| --disable-ftp | FTP and FTPS | listed |
+| --disable-file | =file:= URLs | listed |
+| --disable-ipfs | IPFS and IPNS URLs | listed |
+| --disable-ldap | LDAP | listed |
+| --disable-ldaps | LDAP over TLS | listed |
+| --disable-rtsp | RTSP | listed |
+| --disable-dict | DICT | listed |
+| --disable-telnet | Telnet | listed |
+| --disable-tftp | TFTP | listed |
+| --disable-pop3 | POP3 and POP3S | listed |
+| --disable-imap | IMAP and IMAPS | listed |
+| --disable-smb | SMB and SMBS | listed; already off by default |
+| --disable-smtp | SMTP and SMTPS | listed |
+| --disable-gopher | Gopher and Gophers | listed |
+| --disable-mqtt | MQTT and MQTTS | listed |
+| --disable-websockets | WS and WSS | listed |
+| --without-libssh2 | SCP and SFTP through libssh2 | listed; off unless asked for |
+| --without-libssh | SCP and SFTP through libssh | listed; off unless asked for |
+| (none) | RTMP | no librtmp option and no "rtmp" in 8.20.0's =configure.ac= |
+
+** Proxy, state, name lookup
+
+| Flag | Removes | Note |
+|------+---------+------|
+| --disable-proxy | all proxy support | listed |
+| --disable-cookies | the cookie engine | listed |
+| --disable-alt-svc | Alt-Svc | listed |
+| --disable-hsts | HSTS | listed |
+| --disable-doh | DNS over HTTPS | listed |
+| --disable-netrc | =.netrc= reading | listed |
+| --disable-ares | c-ares resolver | listed (m4); off by default |
+
+** Authentication
+
+| Flag | Removes | Note |
+|------+---------+------|
+| --disable-basic-auth | Basic | listed |
+| --disable-bearer-auth | Bearer | listed |
+| --disable-digest-auth | Digest | listed |
+| --disable-kerberos-auth | Kerberos | listed |
+| --disable-negotiate-auth | Negotiate (SPNEGO) | listed |
+| --disable-aws | aws-sigv4 | listed |
+| --disable-ntlm | NTLM | listed; already off by default |
+| --disable-http-auth | all HTTP authentication | listed |
+| --disable-tls-srp | TLS-SRP | listed |
+| --without-gssapi | the GSS-API library | listed; off unless asked for |
+
+** HTTP versions and optional libraries
+
+| Flag | Removes | Note |
+|------+---------+------|
+| --without-nghttp2 | HTTP/2 | listed |
+| --without-ngtcp2 --without-nghttp3 --without-quiche | HTTP/3 | listed |
+| --without-libidn2 | international domain names | listed |
+| --without-libpsl | public suffix list | listed |
+| --without-brotli | brotli decoding | listed |
+| --without-zstd | zstd decoding | listed |
+| --with-zlib | nothing: keeps gzip and deflate | listed |
+| --with-openssl | nothing: selects OpenSSL as the TLS library | listed |
+
+=docs/INSTALL.md= ("reduce size") also names these removals, not asked for by
+item 1: =--disable-dateparse=, =--disable-dnsshuffle=, =--disable-form-api=,
+=--disable-get-easy-options=, =--disable-headers-api=; =configure.ac= also
+lists =--disable-mime=, =--disable-bindlocal=, =--disable-unix-sockets=.
+
+** One consequence for the spike's binding (read from source, not run)
+
+In 8.20.0's =lib/setopt.c= the cases for =CURLOPT_PROXY= and =CURLOPT_NOPROXY=
+are compiled out under =CURL_DISABLE_PROXY=, and =CURLOPT_NETRC= under
+=CURL_DISABLE_NETRC=; such an option then answers =CURLE_UNKNOWN_OPTION=.
+=set-transport-options!= in =spikes/fetch-client/hop.lisp= sets all three, so
+on an item-1 build those calls would fail as written.
+
+* 2. Advisories published 2025-01-01 to 2026-12-31
+
+Source: =https://curl.se/docs/vuln.json= (the machine-readable form of the
+per-CVE pages; newest entry 2026-12-09), with the count compared against
+=https://curl.se/docs/security.html=. The per-CVE HTML pages were not opened.
+
+How to read the verdict: it is a judgement from each advisory's summary and
+description against the feature it needs; no curl source was read for it and
+nothing was reproduced. It asks whether the flawed path is reachable in an
+item-1 build (with OpenSSL) used as the spike uses it, whatever the version.
+The column "8.20.0 in range" is from the version ranges. "Affected" gives the
+first introduced version and the last affected one; several advisories also
+have fixed releases in older branches (8.14.x, 8.16.x, 8.20.x) inside that span.
+
+| Published | Id | Title | Affected (first to last) | Severity | 8.20.0 in range | Item-1 build, spike's use | Reason |
+|-
+| 2025-02-05 | CVE-2025-0167 | netrc and default credential leak | 7.76.0 to 8.11.1 | Low | no | no | netrc with redirects |
+| 2025-02-05 | CVE-2025-0665 | eventfd double close | 8.11.1 to 8.11.1 | Low | no | no | only 8.11.1, on taking down a threaded name resolve; the spike connects to a literal address |
+| 2025-02-05 | CVE-2025-0725 | gzip integer overflow | 7.10.5 to 8.11.1 | Low | no | no | needs zlib 1.2.0.3 or older (spike: 1.3.1; Debian: 1.3.1) |
+| 2025-05-28 | CVE-2025-4947 | QUIC certificate check skip with wolfSSL | 8.8.0 to 8.13.0 | Medium | no | no | HTTP/3 with wolfSSL |
+| 2025-05-28 | CVE-2025-5025 | No QUIC certificate pinning with wolfSSL | 8.5.0 to 8.13.0 | Medium | no | no | HTTP/3 with wolfSSL |
+| 2025-06-04 | CVE-2025-5399 | WebSocket endless loop | 8.13.0 to 8.14.0 | Low | no | no | WebSocket |
+| 2025-09-10 | CVE-2025-10148 | predictable WebSocket mask | 8.11.0 to 8.15.0 | Low | no | no | WebSocket |
+| 2025-09-10 | CVE-2025-9086 | Out of bounds read for cookie path | 8.13.0 to 8.15.0 | Low | no | no | cookies |
+| 2025-11-05 | CVE-2025-10966 | missing SFTP host verification with wolfSSH | 7.69.0 to 8.16.0 | Low | no | no | SSH (wolfSSH) |
+| 2026-01-07 | CVE-2025-13034 | No QUIC certificate pinning with GnuTLS | 8.8.0 to 8.17.0 | Medium | no | no | HTTP/3 (QUIC) pinning |
+| 2026-01-07 | CVE-2025-14017 | broken TLS options for threaded LDAPS | 7.17.0 to 8.17.0 | Medium | no | no | LDAPS |
+| 2026-01-07 | CVE-2025-14524 | bearer token leak on cross-protocol redirect | 7.33.0 to 8.17.0 | Low | no | no | bearer token and redirect |
+| 2026-01-07 | CVE-2025-14819 | OpenSSL partial chain store policy bypass | 7.87.0 to 8.17.0 | Low | no | no | needs a reused handle with CURLSSLOPT_NO_PARTIALCHAIN changed |
+| 2026-01-07 | CVE-2025-15079 | libssh global known_hosts override | 7.58.0 to 8.17.0 | Low | no | no | SSH (libssh) |
+| 2026-01-07 | CVE-2025-15224 | libssh key passphrase bypass without agent set | 7.58.0 to 8.17.0 | Low | no | no | SSH (libssh) |
+| 2026-03-11 | CVE-2026-1965 | bad reuse of HTTP Negotiate connection | 7.10.6 to 8.18.0 | Medium | no | no | Negotiate and connection reuse |
+| 2026-03-11 | CVE-2026-3783 | token leak with redirect and netrc | 7.33.0 to 8.18.0 | Medium | no | no | netrc, bearer token and redirect |
+| 2026-03-11 | CVE-2026-3784 | wrong proxy connection reuse with credentials | 7.7 to 8.18.0 | Low | no | no | proxy |
+| 2026-03-11 | CVE-2026-3805 | use after free in SMB connection reuse | 8.13.0 to 8.18.0 | Medium | no | no | SMB |
+| 2026-04-29 | CVE-2026-4873 | connection reuse ignores TLS requirement | 7.20.0 to 8.19.0 | Low | no | no | IMAP/POP3/SMTP connection reuse |
+| 2026-04-29 | CVE-2026-5545 | wrong reuse of HTTP Negotiate connection | 7.10.6 to 8.19.0 | Medium | no | no | Negotiate and connection reuse |
+| 2026-04-29 | CVE-2026-5773 | wrong reuse of SMB connection | 7.40.0 to 8.19.0 | Low | no | no | SMB |
+| 2026-04-29 | CVE-2026-6253 | proxy credentials leak over redirect-to proxy | 7.14.1 to 8.19.0 | Medium | no | no | proxy and redirect |
+| 2026-04-29 | CVE-2026-6276 | stale custom cookie host causes cookie leak | 7.71.0 to 8.19.0 | Low | no | no | cookies and handle reuse |
+| 2026-04-29 | CVE-2026-6429 | netrc credential leak with reused proxy connection | 7.14.0 to 8.19.0 | Medium | no | no | netrc, redirects, proxy |
+| 2026-04-29 | CVE-2026-7009 | OCSP stapling bypass with Apple SecTrust | 8.17.0 to 8.19.0 | Medium | no | no | Apple SecTrust, OCSP stapling not asked for |
+| 2026-04-29 | CVE-2026-7168 | cross-proxy Digest auth state leak | 7.12.0 to 8.19.0 | Medium | no | no | proxy Digest auth |
+| 2026-06-24 | CVE-2026-10536 | HTTP/2 stream-dependency tree UAF | 7.88.0 to 8.20.0 | Low | yes | no | HTTP/2 stream dependencies |
+| 2026-06-24 | CVE-2026-11352 | QUIC zero-length UDP datagrams busy-loop | 8.18.0 to 8.20.0 | Low | yes | no | HTTP/3 |
+| 2026-06-24 | CVE-2026-11564 | Native CA trust persist | 8.17.0 to 8.20.0 | Low | yes | no | native CA store and a reused handle |
+| 2026-06-24 | CVE-2026-11586 | WS Auto-PONG memory exhaustion | 8.16.0 to 8.20.0 | Low | yes | no | WebSocket |
+| 2026-06-24 | CVE-2026-11856 | cross-origin Digest auth state leak | 7.10.6 to 8.20.0 | Medium | yes | no | Digest auth and handle reuse |
+| 2026-06-24 | CVE-2026-12064 | proto-default skips SSH verification | 7.81.0 to 8.20.0 | Low | yes | no | curl tool only, SSH |
+| 2026-06-24 | CVE-2026-8286 | wrong STARTTLS connection reuse | 7.30.0 to 8.20.0 | Low | yes | no | STARTTLS connection reuse |
+| 2026-06-24 | CVE-2026-8458 | wrong reuse for different services | 7.43.0 to 8.20.0 | Low | yes | no | Negotiate and connection reuse |
+| 2026-06-24 | CVE-2026-8924 | trailing dot domain super cookie | 7.46.0 to 8.20.0 | Low | yes | no | cookies |
+| 2026-06-24 | CVE-2026-8925 | SASL double-free | 8.15.0 to 8.20.0 | Medium | yes | no | SASL |
+| 2026-06-24 | CVE-2026-8926 | password leak with netrc and user in URL | 8.11.1 to 8.20.0 | Low | yes | no | netrc |
+| 2026-06-24 | CVE-2026-8927 | env-set cross-proxy Digest auth state leak | 7.12.0 to 8.20.0 | Medium | yes | no | proxy Digest auth |
+| 2026-06-24 | CVE-2026-8932 | incomplete mTLS config matching in conn reuse | 7.7 to 8.20.0 | Low | yes | no | connection reuse with client certificates |
+| 2026-06-24 | CVE-2026-9079 | stale proxy password leak | 8.8.0 to 8.20.0 | Medium | yes | no | proxy password |
+| 2026-06-24 | CVE-2026-9080 | UAF after pause in socket callback | 8.13.0 to 8.20.0 | Low | yes | no | curl_easy_pause in the socket callback; neither is used |
+| 2026-06-24 | CVE-2026-9545 | exposing HTTP/3 early data | 8.11.0 to 8.20.0 | Low | yes | no | HTTP/3 early data |
+| 2026-06-24 | CVE-2026-9546 | sending old referer | 8.18.0 to 8.20.0 | Low | yes | no | Referer on a reused handle |
+| 2026-06-24 | CVE-2026-9547 | SSH improper host validation | 7.69.0 to 8.20.0 | Low | yes | no | SSH |
+| 2026-09-02 | CVE-2026-13608 | OpenLDAP SASL authentication bypass | 7.82.0 to 8.21.0 | Low | yes | no | LDAP |
+| 2026-09-02 | CVE-2026-18924 | HTTP/2 server push UAF | 7.44.0 to 8.21.0 | Low | yes | no | HTTP/2 server push |
+| 2026-09-02 | CVE-2026-19931 | Negotiate ambient user conn reuse | 7.64.1 to 8.21.0 | Medium | yes | no | Negotiate and connection reuse |
+| 2026-09-02 | CVE-2026-80229 | OpenSSL provider use-after-free | 8.14.0 to 8.21.0 | Low | yes | no | needs OpenSSL providers and a pooled connection outliving its handle |
+| 2026-09-02 | CVE-2026-80230 | OpenSSL pinning bypass | 7.45.0 to 8.21.0 | Low | yes | no | needs pinning with verification turned off |
+| 2026-09-02 | CVE-2026-80231 | native CA store conn reuse | 7.71.0 to 8.21.0 | Low | yes | no | native CA store and connection reuse |
+| 2026-09-02 | CVE-2026-80255 | secure cookie attribute bypass with tab | 8.13.0 to 8.21.0 | Low | yes | no | cookies |
+| 2026-09-02 | CVE-2026-82208 | wolfSSL CA-cache hit overrides callback | 8.9.1 to 8.21.0 | Low | yes | no | wolfSSL, and needs CURLOPT_SSL_CTX_FUNCTION, which is not set |
+| 2026-09-02 | CVE-2026-82209 | domain-scoped PSL domain cookie | 7.46.0 to 8.21.0 | Low | yes | no | cookies |
+| 2026-10-14 | CVE-2026-107928 | info leak uploading over WebSockets with GnuTLS | 7.86.0 to 8.22.0 | Low | yes | no | WebSocket |
+| 2026-10-14 | CVE-2026-107929 | local interface connection reuse mixup | 8.9.0 to 8.22.0 | Low | yes | no | CURLOPT_INTERFACE and connection reuse |
+| 2026-10-14 | CVE-2026-86409 | stale SigV4 headers sent unintended | 7.75.0 to 8.21.0 | Low | yes | no | AWS SigV4 |
+| 2026-10-14 | CVE-2026-86410 | redirect to SFTP or SCP bypasses host verification | 7.81.0 to 8.22.0 | Low | yes | no | curl tool only, SSH |
+| 2026-10-14 | CVE-2026-86411 | FTP connection reuse inherits client-certificate | 8.21.0 to 8.21.0 | Low | no | no | FTP |
+| 2026-10-14 | CVE-2026-86412 | server-set cookie erases cookie jar | 8.18.0 to 8.22.0 | Low | yes | no | cookies |
+| 2026-10-14 | CVE-2026-86413 | Negotiate credentials sent to redirected origin | 8.21.0 to 8.22.0 | Low | no | no | Negotiate and redirect |
+| 2026-10-14 | CVE-2026-86414 | leaking host credentials to HTTP proxy | 7.10.8 to 8.22.0 | Low | yes | no | proxy |
+| 2026-10-14 | CVE-2026-86415 | auto client cert connection reuse mixup | 8.21.0 to 8.22.0 | Low | no | no | Schannel connection reuse |
+| 2026-10-14 | CVE-2026-87861 | cross-origin reuse of a Negotiate connection | 8.21.0 to 8.22.0 | Low | no | no | Negotiate and connection reuse |
+| 2026-10-14 | CVE-2026-87862 | HSTS cache import drops longer-lived child | 8.11.0 to 8.22.0 | Low | yes | no | HSTS |
+| 2026-10-14 | CVE-2026-87863 | HSTS response erases persisted entries | 8.2.0 to 8.22.0 | Low | yes | no | HSTS |
+| 2026-10-14 | CVE-2026-87864 | IMAP APPEND plus CRLF conversion command injection | 7.30.0 to 8.21.0 | Low | yes | no | IMAP |
+| 2026-10-14 | CVE-2026-87865 | knownhost callback mismatches key as missing | 7.69.1 to 8.22.0 | Low | yes | no | SSH |
+| 2026-10-14 | CVE-2026-87866 | wolfSSL public-key pinning bypass | 7.43.0 to 8.22.0 | Low | yes | no | wolfSSL, and needs pinning, which is not set |
+| 2026-10-14 | CVE-2026-92386 | server-set cookie aborts cookie jar load | 8.7.0 to 8.22.0 | Low | yes | no | cookies |
+| 2026-10-14 | CVE-2026-92387 | never-ending loop via server response omission | 8.10.0 to 8.22.0 | Low | yes | no | FTP/IMAP/POP3/SMTP |
+| 2026-10-14 | CVE-2026-92388 | FTP wildcard write callback mixup | 7.21.0 to 8.22.0 | Low | yes | no | FTP |
+| 2026-10-14 | CVE-2026-92389 | TFTP direction confusion | 7.15.0 to 8.22.0 | Low | yes | no | TFTP |
+| 2026-10-14 | CVE-2026-92390 | -J no-clobber guarantee bypassed with 103 early hints | 7.20.0 to 8.22.0 | Low | yes | no | curl tool only |
+| 2026-10-14 | CVE-2026-92391 | curl_mime_free stack overflow by recursion | 7.56.0 to 8.22.0 | Low | yes | no | mime API |
+| 2026-10-14 | CVE-2026-92392 | HTTP/2 upload Use-After-Free | 8.12.0 to 8.22.0 | High | yes | no | HTTP/2 upload |
+| 2026-10-14 | CVE-2026-94265 | Authorization: Negotiate sent to foreign origin | 8.21.0 to 8.22.0 | Low | no | no | Negotiate and redirect |
+| 2026-10-14 | CVE-2026-94266 | password leak in CURLINFO_EFFECTIVE_URL | 7.62.0 to 8.22.0 | Low | yes | no | credentials in CURLINFO_EFFECTIVE_URL; none are given |
+| 2026-12-09 | CVE-2026-111480 | pause UAF from within callback | 8.7.0 to 8.23.0 | Low | yes | no | pause from the write callback; not used |
+| 2026-12-09 | CVE-2026-111481 | server-set cookie still aborts cookie jar load | 8.7.0 to 8.23.0 | Low | yes | no | cookies |
+| 2026-12-09 | CVE-2026-111482 | libssh2 known hosts prefix match | 7.69.0 to 8.23.0 | Low | yes | no | SSH (libssh2) |
+| 2026-12-09 | CVE-2026-111483 | GnuTLS accepts non-successful OCSP staples | 8.23.0 to 8.23.0 | Medium | no | no | GnuTLS, only with CURLOPT_SSL_VERIFYSTATUS, which is not set |
+| 2026-12-09 | CVE-2026-111484 | OpenSSL with SecTrust accepts bad OCSP staples | 8.17.0 to 8.23.0 | Medium | yes | no | Apple SecTrust, OCSP stapling |
+| 2026-12-09 | CVE-2026-111878 | OpenSSL provider UAF on TLS shutdown | 8.14.0 to 8.23.0 | Low | yes | no | needs OpenSSL providers |
+| 2026-12-09 | CVE-2026-111950 | TLS session cache diff scheme reuse | 8.12.0 to 8.23.0 | Low | yes | no | session cache shared between transfers of different schemes; each hop has its own handles |
+| 2026-12-09 | CVE-2026-111951 | curl -OJ truncate without filename | 7.61.1 to 8.23.0 | Low | yes | no | curl tool only |
+| 2026-12-09 | CVE-2026-111952 | OpenSSL provider use-after-free again | 8.14.0 to 8.23.0 | Medium | yes | no | needs OpenSSL providers |
+| 2026-12-09 | CVE-2026-111953 | GnuTLS SecTrust OCSP staple bypass | 8.18.0 to 8.23.0 | Low | yes | no | GnuTLS with Apple SecTrust, OCSP stapling |
+| 2026-12-09 | CVE-2026-111954 | upload reader failed redirect UAF | 8.7.0 to 8.23.0 | Medium | yes | no | failed redirect, then a reused handle |
+| 2026-12-09 | CVE-2026-115528 | wolfSSL TLS connect without cert | 7.21.5 to 8.23.0 | Medium | yes | only with another TLS library | wolfSSL accepts a server that sends no certificate |
+| 2026-12-09 | CVE-2026-115529 | Schannel TLS auto client session resumption | 8.23.0 to 8.23.0 | Low | no | no | Schannel |
+| 2026-12-09 | CVE-2026-124332 | Schannel user-specified TLS 1.3 is ignored in old Windows | 7.62.0 to 8.23.0 | Low | yes | no | Schannel on old Windows |
+| 2026-12-09 | CVE-2026-124333 | pinning bypass with TLS early data | 8.13.0 to 8.23.0 | Low | yes | no | TLS early data and pinning |
+| 2026-12-09 | CVE-2026-124334 | SCP upload failure ignored | 7.16.1 to 8.23.0 | Low | yes | no | SCP |
+| 2026-12-09 | CVE-2026-124335 | schannel refcount UAF | 8.13.0 to 8.23.0 | Low | yes | no | Schannel shared session cache |
+| 2026-12-09 | CVE-2026-125700 | borrowed header list duphandle UAF | 8.3.0 to 8.23.0 | Low | yes | no | SMTP/IMAP and curl_easy_duphandle |
+| 2026-12-09 | CVE-2026-125701 | HTTP/2 proxy CONNECT leaks auth to HTTP/3 origin | 8.21.0 to 8.23.0 | Low | no | no | proxy, HTTP/2 and HTTP/3 |
+
+** Counts
+
+- Advisories published 2025-01-01 to 2026-12-31: 97 (curl.se/docs/security.html gives the same number).
+- Severity: High 1, Low 74, Medium 22.
+- Item-1 build as the spike uses it: yes 0; only with another TLS library 1; no 96; cannot tell 0.
+- Advisories whose version ranges include 8.20.0 (the container's version, any build): 62.
+
+* 3. Sizes (x86-64 only)
+
+Guix's =libcurl.so.4= in the container resolves to
+=/gnu/store/67lpb53npkkjp5mab0arpnrq2i3xxdbg-curl-8.20.0/lib/libcurl.so.4.8.0=.
+=ldd= and =objdump= are absent; the closure below is from the glibc loader's
+=--list= (=ld-linux-x86-64.so.2=), with =LD_LIBRARY_PATH= unset, and =stat= on
+each real file. It is the transitive closure, not only the direct NEEDED
+entries. The last column is inferred from the configure options, not measured.
+
+| Library (real file) | Octets | Store item (under /gnu/store, hash omitted) | Pulled in by |
+|---------------------+--------+---------------------------------------------+--------------|
+| libcurl.so.4.8.0 | 875400 | curl-8.20.0 | itself |
+| libgnutls.so.30.42.0 | 2359432 | gnutls-3.8.13 | TLS |
+| libc.so.6 | 2288976 | glibc-2.41 | base |
+| libunistring.so.5.2.0 | 1994952 | libunistring-1.3 | IDN, GnuTLS |
+| libp11-kit.so.0.4.8 | 1897984 | p11-kit-0.26.2 | GnuTLS |
+| libzstd.so.1.5.6 | 1006416 | zstd-1.5.6-lib | zstd |
+| libkrb5.so.3.3 | 846920 | mit-krb5-1.21 | GSS-API |
+| libgmp.so.10.5.0 | 664608 | gmp-6.3.0 | GnuTLS |
+| libnettle.so.8.11 | 348136 | nettle-3.10.2 | GnuTLS |
+| libgssapi_krb5.so.2.2 | 338704 | mit-krb5-1.21 | GSS-API |
+| libhogweed.so.6.11 | 303208 | nettle-3.10.2 | GnuTLS |
+| ld-linux-x86-64.so.2 | 250400 | glibc-2.41 | base |
+| libidn2.so.0.4.0 | 203448 | libidn2-2.3.8 | IDN |
+| libnghttp2.so.14.29.4 | 186856 | nghttp2-1.69.0-lib | HTTP/2 |
+| libk5crypto.so.3.1 | 183072 | mit-krb5-1.21 | GSS-API |
+| libgcc_s.so.1 | 182800 | gcc-14.3.0-lib | base |
+| libz.so.1.3.1 | 121288 | zlib-1.3.1 | gzip |
+| libtasn1.so.6.6.5 | 88544 | libtasn1-4.21.0 | GnuTLS |
+| libpsl.so.5.3.5 | 75976 | libpsl-0.21.5 | PSL |
+| libresolv.so.2 | 73136 | glibc-2.41 | GSS-API |
+| libffi.so.8.1.4 | 64136 | libffi-3.4.6 | p11-kit |
+| libkrb5support.so.0.1 | 56328 | mit-krb5-1.21 | GSS-API |
+| libcom_err.so.3.0 | 22784 | mit-krb5-1.21 | GSS-API |
+|---------------------+--------+---------------------------------------------+--------------|
+| Total, 23 files | 14433504 | | |
+
+(=linux-vdso= is not a file and is left out.)
+
+=curl-config= is present. =--configure= prints =not available=: Guix's package
+replaces the recorded options on purpose.
+
+#+begin_example
+$ curl-config --features
+alt-svc AsynchDNS GSS-API HSTS HTTP2 HTTPS-proxy IDN IPv6 Kerberos Largefile
+libz PSL SPNEGO SSL threadsafe TLS-SRP UnixSockets zstd
+$ curl-config --protocols
+DICT FILE FTP FTPS GOPHER GOPHERS HTTP HTTPS IMAP IMAPS IPFS IPNS MQTT MQTTS
+POP3 POP3S RTSP SMTP SMTPS TELNET TFTP WS WSS
+$ curl-config --configure
+not available
+#+end_example
+
+(Output joined onto fewer lines; the command prints one name per line.)
+
+* 4. Guix's curl as is
+
+** TLS library
+
+GnuTLS 3.8.13: =curl --version= in the container, =out/version.x86-64.txt=, and
+the loader list above. The package's configure flags are =--with-gnutls=,
+=--with-gssapi=...=, =--disable-static= (=gnu/packages/curl.scm= of the pinned
+channel). No OpenSSL is linked.
+
+** The =SSL_CERT_FILE= / =SSL_CERT_DIR= patch
+
+Present. Two kinds of evidence:
+
+- The package definition applies =curl-use-ssl-cert-env.patch=
+  (=gnu/packages/patches/= of the pinned channel). =curl_global_init= reads both
+  variables, and every transfer then sets CAfile / CApath (also for proxies)
+  from them, overriding what the program set.
+- Behaviour, =spikes/fetch-client/out/trust-env.x86-64.txt=: in the "raw" lines,
+  with =SSL_CERT_FILE= (or =SSL_CERT_DIR=) still set, a certificate that
+  =:ca-file= did not sign is accepted (=:ANSWER 200=). The binding unsets both
+  before =curl_global_init=.
+
+The package also declares a replacement (graft), =curl/fixed=, which adds
+=curl-fix-wakeup-consumption.patch=. =guix build curl= at the pinned commit
+prints the same store path the container's profile uses.
+
+** What differs from an item-1 build
+
+| Area | Guix's build | Item-1 build |
+|------+--------------+--------------|
+| Protocols | dict file ftp ftps gopher gophers http https imap imaps ipfs ipns mqtt mqtts pop3 pop3s rtsp smtp smtps telnet tftp ws wss | http https |
+| TLS library | GnuTLS 3.8.13 | OpenSSL |
+| HTTP/2 | nghttp2 1.69.0 | none |
+| Proxy (feature HTTPS-proxy) | present | none |
+| Cookies | engine on by default (no configure flag) | none |
+| Authentication | GSS-API, Kerberos, SPNEGO, TLS-SRP, and the default Basic/Digest/Bearer/aws-sigv4 | none |
+| alt-svc, HSTS | present | none |
+| DoH, netrc | default on (no configure flag) | none |
+| IDN, PSL | libidn2 2.3.8, libpsl 0.21.5 | none |
+| zstd | 1.5.6 | none |
+| zlib | 1.3.1 | kept |
+| UnixSockets | present | not asked either way |
+| SCP/SFTP, LDAP, RTMP, brotli, HTTP/3 | absent already | absent |
+| Local patches | SSL_CERT_*, wakeup consumption | upstream source has neither |
+
+* 5. Versions: image against container
+
+** The image
+
+=Dockerfile=, both the toolchain base and the final stage:
+=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979=.
+=scripts/docker-image.sh= pins SBCL, SQLite and libargon2 through the Makefile;
+it pins no Debian package.
+
+*What the final stage installs:* no apt package at all. It adds the =konbini=
+user and copies =/app= (the executable, scripts, =libsqlite3=, and =libargon2=
+for =full=). So it installs no curl, no OpenSSL and no CA certificates itself.
+
+*What the pinned base already holds* (amd64). Read from the image itself,
+fetched from the Docker Hub registry over HTTPS without Docker: the index digest
+above, its amd64 manifest (created 2026-12-18, Debian 13.8, 78 packages),
+=var/lib/dpkg/status= from the single layer:
+
+| Package | In the pinned amd64 base |
+|---------+--------------------------|
+| libssl3t64 | 3.5.10-1~deb13u1 (=libssl.so.3=, =libcrypto.so.3=) |
+| openssl-provider-legacy | 3.5.10-1~deb13u1 |
+| openssl (the command) | absent |
+| ca-certificates | *absent*; the layer has no =etc/ssl= entry |
+| libcurl4t64, curl | absent |
+| libgnutls30t64 | absent |
+| zlib1g | 1:1.3.dfsg+really1.3.1-1+deb13u1 |
+| libzstd1 | 1.5.7+dfsg-1+deb13u1 |
+| libc6 | 2.41-12+deb13u6 |
+
+*This differs from =QUESTION.org=,* which expects "OpenSSL and the CA
+certificates" to come from the pinned base image: OpenSSL does, CA certificates
+do not. The =toolchain-base= and CI scripts =apt-get install ca-certificates=,
+but nothing of those stages is copied into the final image.
+
+*What Debian trixie ships on 2027-01-01* (not what is pinned). Sources:
+=api.ftp-master.debian.org/madison=, =sources.debian.org/api= and
+=security-tracker.debian.org=, used in place of packages.debian.org:
+
+| Source package | trixie | trixie security / other |
+|----------------+--------+-------------------------|
+| openssl | 3.5.9-1~deb13u1 | security 3.5.10-1~deb13u1 |
+| ca-certificates | 20250419+deb13u1 | - |
+| curl (libcurl4t64) | 8.14.1-2+deb13u7 | backports 8.20.0-5~bpo13+1, 8.23.0-2~bpo13+1 |
+| nghttp2 | 1.64.0-1.1+deb13u2 | - |
+
+The Dockerfile's =apt-get= lines pin no version, so whatever a later stage
+installs is what the archive serves on the day of the build.
+
+** The Guix container
+
+| Item | Version | Evidence |
+|------+---------+----------|
+| OpenSSL | 3.5.7 | =/gnu/store/...-openssl-3.5.7= (=manifest.scm= names "openssl") |
+| GnuTLS | 3.8.13 | =/gnu/store/...-gnutls-3.8.13= (closure of curl) |
+| CA bundle | nss-certs 3.112.5 | =/gnu/store/...-nss-certs-3.112.5=; =SSL_CERT_FILE= points at the profile's =etc/ssl/certs/ca-certificates.crt= |
+| libcurl | 8.20.0 | only through =spikes/fetch-client/env=; =manifest.scm= has no curl |
+| zlib | 1.3.1 | loader list |
+
+* Not found or not verified
+
+- arm64: no sizes, no image contents, no library list.
+- No build with the item-1 flags: that each flag is accepted and does what it
+  says, the resulting size and dependency list, and the =setopt= consequence are
+  unverified.
+- =configure --help= itself was not run; the option strings were read from the
+  sources at the tag.
+- When and whether RTMP support was removed upstream was not checked; only that
+  8.20.0's =configure.ac= has no option for it.
+- Advisory verdicts are judgements from descriptions, not from source or a
+  reproduction. The per-CVE HTML pages were not opened; =vuln.json= was used.
+- Direct NEEDED entries of each library were not listed; only the loaded closure.
+- The "Pulled in by" column of item 3 is inferred.
+- packages.debian.org was not used; see the sources named in item 5.
+- The pinned base image's contents were read for amd64 only.

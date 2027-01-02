@@ -1,0 +1,76 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/callback-condition.lisp
+
+== an error in the write callback
+   failure: :CALLBACK-FAILURE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 10000 bytes"
+   condition: "planted in the WRITE callback"
+   body octets delivered: 10000
+   connected to: ("127.0.0.1" 32931)
+   used a proxy: NIL
+   times the fault was signalled: 1
+   the hop carries the very condition signalled: T
+   calls of curl_multi_perform, entered and returned: (3 3)
+   easy handles created and cleaned up, multi handles the same: (1 1 1 1)
+   descriptors before and after: (6 6)
+   the next hop returns the whole answer: T
+
+== an error in the header callback
+   failure: :CALLBACK-FAILURE
+   curl's code: 23
+   curl's message: "client returned ERROR on write of 17 bytes"
+   condition: "planted in the HEADER callback"
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 32931)
+   used a proxy: NIL
+   times the fault was signalled: 1
+   the hop carries the very condition signalled: T
+   calls of curl_multi_perform, entered and returned: (3 3)
+   easy handles created and cleaned up, multi handles the same: (1 1 1 1)
+   descriptors before and after: (6 6)
+   the next hop returns the whole answer: T
+
+== an error in the progress callback
+   failure: :CALLBACK-FAILURE
+   curl's code: 42
+   curl's message: "Callback aborted"
+   condition: "planted in the PROGRESS callback"
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 32931)
+   used a proxy: NIL
+   times the fault was signalled: 1
+   the hop carries the very condition signalled: T
+   calls of curl_multi_perform, entered and returned: (2 2)
+   easy handles created and cleaned up, multi handles the same: (1 1 1 1)
+   descriptors before and after: (6 6)
+   the next hop returns the whole answer: T
+
+== an error in the trace callback
+   failure: :CALLBACK-FAILURE
+   curl's code: NIL
+   curl's message: NIL
+   condition: "planted in the TRACE callback"
+   body octets delivered: 0
+   connected to: (NIL NIL)
+   used a proxy: NIL
+   times the fault was signalled: 1
+   the hop carries the very condition signalled: T
+   calls of curl_multi_perform, entered and returned: (1 1)
+   easy handles created and cleaned up, multi handles the same: (1 1 1 1)
+   descriptors before and after: (6 6)
+   the next hop returns the whole answer: T
+
+== conditions that are not errors, in the write callback, with no handler outside
+   (signal 'planted-notice): (:SIGNALLED 30 :OUTCOME :WHOLE-ANSWER)
+   (warn "..."): (:SIGNALLED 30 :OUTCOME :WHOLE-ANSWER)
+
+== which conditions the callbacks' handler for ERROR covers
+   SB-SYS:MEMORY-FAULT-ERROR is an ERROR: T
+   SB-EXT:TIMEOUT is an ERROR: NIL
+   SB-SYS:DEADLINE-TIMEOUT is an ERROR: NIL
+   WARNING is an ERROR: NIL
+   STORAGE-CONDITION is an ERROR: NIL
+   SB-KERNEL::HEAP-EXHAUSTED-ERROR is an ERROR: NIL
+   SB-SYS:INTERACTIVE-INTERRUPT is an ERROR: NIL
+VERDICT 12 | pass | contained, cleaned up and next hop works: write yes header yes progress yes trace yes; signal and warn with no handler change nothing: yes; curl_multi_perform entered 201, returned 201; easy handles 10 created, 10 cleaned up, multi 10 and 10
+[exit status 0]

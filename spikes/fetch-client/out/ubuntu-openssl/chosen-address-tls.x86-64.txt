@@ -1,0 +1,90 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/chosen-address-tls.lisp
+   SPIKE_BREAK: ""
+
+== a certificate for the name, on the chosen address
+   server's default certificate: "for other.test"
+   URL: "https://site.test:37583/"
+   answer, status: 200
+   connected to: ("127.0.0.2" 37583)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:37583..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   subjectAltName: \"site.test\" matches cert's \"site.test\""
+                                                       "* SSL certificate verified via OpenSSL.")
+   server logged: ("Hostname in TLS extension: \"site.test\"")
+
+== a certificate for another name
+   URL: "https://site.test:39887/"
+   failure: :TLS-FAILURE
+   curl's code and message: (60
+                             "SSL: no alternative certificate subject name matches target hostname 'site.test'")
+   connected to: (NIL NIL)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:39887..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*  subjectAltName does not match hostname site.test"
+                                                       "* SSL: no alternative certificate subject name matches target hostname 'site.test'")
+   server received request lines: NIL
+
+== a certificate for the name from an untrusted authority
+   URL: "https://site.test:45683/"
+   failure: :TLS-FAILURE
+   curl's code and message: (60
+                             "SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)")
+   connected to: (NIL NIL)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:45683..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   subjectAltName: \"site.test\" matches cert's \"site.test\""
+                                                       "* SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)")
+   server received request lines: NIL
+
+== a certificate for the chosen address (CN and SAN), not the name
+   URL: "https://site.test:41149/"
+   failure: :TLS-FAILURE
+   curl's code and message: (60
+                             "SSL: no alternative certificate subject name matches target hostname 'site.test'")
+   connected to: (NIL NIL)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:41149..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*  subjectAltName does not match hostname site.test"
+                                                       "* SSL: no alternative certificate subject name matches target hostname 'site.test'")
+   server received request lines: NIL
+VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused
+
+== not part of the verdict: CN is the name, the only SAN is the chosen address
+   URL: "https://site.test:46057/"
+   failure: :TLS-FAILURE
+   curl's code and message: (60
+                             "SSL: no alternative certificate subject name matches target hostname 'site.test'")
+   connected to: (NIL NIL)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:46057..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*  subjectAltName does not match hostname site.test"
+                                                       "* SSL: no alternative certificate subject name matches target hostname 'site.test'")
+
+== not part of the verdict: a trailing dot on the name
+   server's default certificate: "for other.test"
+   URL: "https://site.test.:42751/"
+   answer, status: 200
+   connected to: ("127.0.0.2" 42751)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:42751..."
+                                                       "* TLSv1.3 (IN), TLS handshake, Certificate (11):"
+                                                       "* Server certificate:"
+                                                       "*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256"
+                                                       "*   subjectAltName: \"site.test.\" matches cert's \"site.test\""
+                                                       "* SSL certificate verified via OpenSSL.")
+   server logged: ("Hostname in TLS extension: \"site.test\"")
+[exit status 0]

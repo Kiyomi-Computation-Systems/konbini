@@ -1,0 +1,199 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/chosen-address.lisp
+   SPIKE_BREAK: ""
+   getaddrinfo slots of libcurl now recorded: 1
+
+== what this process's system resolver says
+   site.test: "Name service error in \"getaddrinfo\": -2 (Name or service not known)"
+   localhost: (127 0 0 1)
+
+== control, nothing forced: answers-b.test
+   answered by: "from B"
+   the transport reports: ("127.0.0.1" 45861)
+   libcurl asked getaddrinfo for: ("answers-b.test" "answers-b.test")
+   new connections at B: 1
+
+== control, nothing forced: localhost
+   answered by: "from B"
+   the transport reports: ("127.0.0.1" 45861)
+   libcurl asked getaddrinfo for: NIL
+   new connections at B: 1
+
+== a .test name nothing can answer
+   URL: "http://site.test:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 1 Host: site.test:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== a name the system resolver answers B
+   URL: "http://answers-b.test:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 2 Host: answers-b.test:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== localhost
+   URL: "http://localhost:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 3 Host: localhost:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== trailing dot
+   URL: "http://site.test.:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 4 Host: site.test.:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== trailing dot on localhost
+   URL: "http://localhost.:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 5 Host: localhost.:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== upper case
+   URL: "http://ANSWERS-B.TEST:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 6 Host: ANSWERS-B.TEST:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== no port in the URL
+   URL: "http://answers-b.test/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 7 Host: answers-b.test"
+   libcurl asked getaddrinfo for: NIL
+
+== another port in the URL
+   URL: "http://answers-b.test:1/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 8 Host: answers-b.test:1"
+   libcurl asked getaddrinfo for: NIL
+
+== IPv6 literal
+   URL: "http://[::1]:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("::1")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 9 Host: [::1]:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== numeric address B in the URL
+   URL: "http://127.0.0.1:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 10 Host: 127.0.0.1:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== numeric address B as one number
+   URL: "http://2130706433:45861/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 45861)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 11 Host: 127.0.0.1:45861"
+   libcurl asked getaddrinfo for: NIL
+
+== https
+   URL: "https://site.test:44095/page"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 44095)
+   answered by: "from A"
+   new connections at A, at B: (0 0)
+   Host header A saw: NIL
+   libcurl asked getaddrinfo for: NIL
+
+== the chosen address is ::1
+   URL: "http://answers-b.test:37577/"
+   the chosen address: "::1"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("::1" 37577)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 1 Host: answers-b.test:37577"
+   libcurl asked getaddrinfo for: NIL
+
+== the same address written in full, 0:0:0:0:0:0:0:1
+   URL: "http://answers-b.test:37577/"
+   the chosen address: "0:0:0:0:0:0:0:1"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("::1" 37577)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 2 Host: answers-b.test:37577"
+   libcurl asked getaddrinfo for: NIL
+
+== userinfo that looks like a host
+   URL: "http://site.test@localhost:45861/"
+   ending: (:REFUSED-USERINFO
+            "URL rejected: Credentials was passed in the URL when prohibited")
+   new connections at A, at B: (0 0)
+   what A was sent: NIL
+   libcurl asked getaddrinfo for: NIL
+
+== a user name and a password
+   URL: "http://user:secret@site.test:45861/"
+   ending: (:REFUSED-USERINFO
+            "URL rejected: Credentials was passed in the URL when prohibited")
+   new connections at A, at B: (0 0)
+   what A was sent: NIL
+   libcurl asked getaddrinfo for: NIL
+
+== the transport led astray: A is chosen, CONNECT_TO names B
+   ending: (:WRONG-ADDRESS
+            "connected to 127.0.0.1 port 45861, not to 127.0.0.2 port 45861; no request was sent")
+   the transport reports: ("127.0.0.1" 45861)
+   requests B was sent: 0
+VERDICT 1 | pass | 14 of 14 URL shapes, https and a chosen ::1 among them, reached only the chosen address with no name looked up; URLs with userinfo refused, nothing sent; a connection led astray ended before the request; controls without a forced address reached B
+
+== not part of the verdict: addresses the transport takes as it is given them
+   chosen ::ffff:127.0.0.1, a server on 127.0.0.1: ("from A" :REPORTED
+                                                    ("::ffff:127.0.0.1" 44015))
+   chosen 0.0.0.0, a server on 127.0.0.1: ("from A" :REPORTED ("0.0.0.0" 44015))
+   what this shows: "two more ways to write this machine: which addresses are permitted is for the caller to decide, on the octets of the address"
+
+== not part of the verdict: what is reported when no connection was made
+   a certificate for another name: (:TLS-FAILURE :REPORTED (NIL NIL))
+   a port where nothing listens: (:CONNECT-FAILURE :REPORTED (NIL NIL))
+
+== not part of the verdict: a resolver that never returns
+   hop deadline, seconds: 1
+   after 3 seconds the call has: :NOT-RETURNED
+   its thread is alive: T
+   what this shows: "the hop's deadline starts in the hop; nothing here bounds the resolver"
+[exit status 0]
