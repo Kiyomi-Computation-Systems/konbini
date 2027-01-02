@@ -58,6 +58,14 @@
                           (sb-ext:atomic-incf (car *multis-cleaned*)))
                         code)))
 
+;;; PERFORM-HOP holds interrupts back with WITHOUT-INTERRUPTS. The break lets them in
+;;; again where curl runs.
+(when (equal "interrupts" (uiop:getenv "SPIKE_BREAK"))
+  (sb-int:encapsulate 'multi-perform! 'break
+                      (lambda (function multi)
+                        (let ((sb-sys:*allow-with-interrupts* t))
+                          (sb-sys:with-interrupts (funcall function multi))))))
+
 (defun sample! (turn)
   (sb-ext:gc :full t)
   (observe (format nil "after ~D" turn)

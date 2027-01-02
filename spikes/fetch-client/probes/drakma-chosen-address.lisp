@@ -55,6 +55,7 @@ out through the layers Drakma wrapped it in. No documented operation does it."
                    (outcome-of
                      (let ((stream (drakma:http-request (url-of "site.test" server)
                                                         :redirect nil :want-stream t
+                                                        :user-agent *user-agent*
                                                         :real-host forced)))
                        (unwind-protect (peer-of-stream stream)
                          (close stream)))))

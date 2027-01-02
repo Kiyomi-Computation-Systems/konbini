@@ -5,7 +5,9 @@
 ;;;;
 ;;;; Every seventh request goes to a silent server and ends at its deadline;
 ;;;; every other tenth one passes the size limit, by turns stopped by curl's own
-;;;; check and by the write callback alone. The failure paths are in the count.
+;;;; check and by the write callback alone. Three more in twenty fail by a code of
+;;;; curl's own before there is a response: a connection refused, a scheme refused, and
+;;;; a certificate refused. The failure paths are in the count.
 ;;;;
 ;;;; Each worker has servers of its own, at an address of its own, whose body
 ;;;; names the worker. Over TLS each also has an authority of its own, so an
@@ -20,6 +22,8 @@
 ;;;;   leak-handle  one easy handle in fifty is not cleaned up, though it is
 ;;;;                counted as if it were: only the memory can show it
 ;;;;   leak-multi   the same, of the multi handles
+;;;;   leak-failed  no easy handle is cleaned up whose transfer failed by a code of
+;;;;                curl's with no response, though it is counted
 ;;;;   skip-count   some are cleaned up and not counted: only the count shows it
 ;;;;   crosstalk    one request in a hundred goes to the other worker's server
 ;;;;   descriptor   each pause leaves a descriptor open
@@ -27,6 +31,7 @@
 ;;;; TLS_REQUESTS, 200 unless set, is each worker's requests over TLS, in tens:
 ;;;; growth that does not follow it is not a leak.
 
+(require "sb-bsd-sockets")
 (in-package #:fetch-client)
 
 (defparameter *break* (uiop:getenv "SPIKE_BREAK"))
@@ -54,7 +59,10 @@
 (sb-int:encapsulate 'easy-cleanup! 'count
                     (lambda (function handle)
                       (let ((chosen? (zerop (mod (count! *handles-cleaned*) 50))))
-                        (unless (and chosen? (break? "leak-handle"))
+                        (unless (or (and chosen? (break? "leak-handle"))
+                                    (and (break? "leak-failed")
+                                         (null (hop-stopped *hop*))
+                                         (zerop (response-code handle))))
                           (funcall function handle))
                         (when (and chosen? (break? "skip-count"))
                           (sb-ext:atomic-decf (counter-value *handles-cleaned*))))))
@@ -105,7 +113,25 @@
 (defstruct site
   "The servers of one worker."
   (name nil :read-only t) (url nil :read-only t) (ca-file nil :read-only t)
-  (pages nil :read-only t) (silent nil :read-only t))
+  (pages nil :read-only t) (silent nil :read-only t)
+  (stranger nil :read-only t)           ; its certificate is from no authority given
+  (closed nil :read-only t))            ; a port where every connection is refused
+
+(defvar *bound* '() "Sockets bound and not listening. Nobody else can take their ports.")
+
+(defun closed-port! (address)
+  "A port of ADDRESS that refuses connections for as long as the probe runs."
+  (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
+    (sb-bsd-sockets:socket-bind socket (sb-bsd-sockets:make-inet-address address) 0)
+    (push socket *bound*)
+    (nth-value 1 (sb-bsd-sockets:socket-name socket))))
+
+(defun start-stranger! (name address)
+  "A TLS server for NAME.test whose authority nobody is given."
+  (let ((authority (make-authority! (format nil "stranger-~A" name))))
+    (start-tls-server! (make-certificate! (format nil "strange-~A" name) "site.test"
+                                          '("subjectAltName=DNS:site.test") authority)
+                       :mode :www :address address)))
 
 (defun page-body (name)
   (let ((text (format nil "the page of ~A;" name)))
@@ -121,17 +147,36 @@
   (cond ((zerop (mod number 7)) :deadline)
         ((zerop (mod number 20)) :too-large-by-callback)
         ((zerop (mod number 10)) :too-large-by-curl)
-        (t :answer)))
+        (t (case (mod number 20)
+             (3 :refused-connection)
+             (11 :refused-scheme)
+             (17 :refused-certificate)
+             (t :answer)))))
+
+(defun to-pages? (plan)
+  "True when a request with PLAN is one the site's page server sees."
+  (and (member plan '(:answer :too-large-by-curl :too-large-by-callback)) t))
+
+(defparameter *some-ca* (certificate-file (make-authority! "some"))
+  "Anchors for the plain sites, which have none of their own. They signed nothing.")
 
 (defun request! (site number target)
   "Run request NUMBER of the worker of SITE. TARGET is the site whose servers it
 connects to: SITE itself, but for the break CROSSTALK."
   (let* ((plan (planned-ending number))
-         (server (if (eq :deadline plan) (site-silent target) (site-pages target))))
-    (fetch-one-hop (format nil "~A~@[?~D~]" (site-url site)
-                           (and (null (site-ca-file site)) number))
-                   (server-address server) (server-port server)
-                   :ca-file (site-ca-file site)
+         (server (case plan
+                   (:deadline (site-silent target))
+                   (:refused-certificate (site-stranger target))
+                   (t (site-pages target)))))
+    (fetch-one-hop (case plan
+                     (:refused-scheme "ftp://site.test/x")
+                     (:refused-certificate "https://site.test/")
+                     (t (format nil "~A~@[?~D~]" (site-url site)
+                                (and (null (site-ca-file site)) number))))
+                   (server-address server)
+                   (if (eq :refused-connection plan) (site-closed target) (server-port server))
+                   :ca-file (or (site-ca-file site)
+                                (and (eq :refused-certificate plan) *some-ca*))
                    :deadline (if (eq :deadline plan) *short-deadline* 30)
                    :limit (if (member plan '(:too-large-by-curl :too-large-by-callback))
                               *small-limit*
@@ -153,6 +198,9 @@ all of it is the page of SITE, from the address of SITE."
     (failure
      (case (failure-kind outcome)
        (:deadline :deadline)
+       (:connect-failure (if (eql 7 (failure-code outcome)) :refused-connection :no-connection))
+       (:refused-scheme :refused-scheme)
+       (:tls-failure (if (eql 60 (failure-code outcome)) :refused-certificate :other-tls-failure))
        (:too-large (if (= 63 (failure-code outcome)) :too-large-by-curl :too-large-by-callback))
        (t (list (failure-kind outcome) (failure-code outcome) (failure-message outcome)))))))
 
@@ -290,7 +338,9 @@ were those planned, and nothing crossed over."
    :pages (start-scripted-server!
            `((:await-request) (:send ,(page-head name) ,(page-body name)))
            :address address)
-   :silent (start-scripted-server! '((:await-request) (:hold)) :address address)))
+   :silent (start-scripted-server! '((:await-request) (:hold)) :address address)
+   :stranger (start-stranger! name address)
+   :closed (closed-port! address)))
 
 (defun own-requests? (site requests)
   "True when the server of SITE accepted one connection for each request that
@@ -299,9 +349,9 @@ was for it, those of the warm-up included, and no request of another."
          (own (count-if (lambda (line) (search (format nil " /~A?" (site-name site)) line)) lines))
          (planned (reduce #'+ (list *warm-up* requests)
                           :key (lambda (count)
-                                 (count :deadline (mapcar #'planned-ending
-                                                          (alexandria:iota count :start 1))
-                                        :test-not #'eq)))))
+                                 (count-if #'to-pages?
+                                           (mapcar #'planned-ending
+                                                   (alexandria:iota count :start 1)))))))
     (observe (format nil "~A: connections, requests, its own requests, planned" (site-name site))
              (list (server-connections (site-pages site)) (length lines) own planned))
     (= (server-connections (site-pages site)) (length lines) own planned)))
@@ -323,7 +373,9 @@ was for it, those of the warm-up included, and no request of another."
                :ca-file (certificate-file authority)
                :pages (start-tls-server! certificate :mode :files :address address
                                                      :directory (scratch-directory))
-               :silent (start-tls-server! certificate :mode :silent :address address))))
+               :silent (start-tls-server! certificate :mode :silent :address address)
+               :stranger (start-stranger! name address)
+               :closed (closed-port! address))))
 
 (defparameter *tls-requests* (parse-integer (or (uiop:getenv "TLS_REQUESTS") "200")))
 

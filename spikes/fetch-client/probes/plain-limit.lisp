@@ -192,6 +192,21 @@ to the limit, and returns the outcome and the octets handed over."
 (dolist (entry *heads*)
   (fetch-from (car entry) (file-response (cdr entry)) t))
 
+;;; What a large body costs, as an observation
+
+(section "memory for a large body under a large limit, no on-chunk")
+(defparameter *large* 300000000)
+(with-server (server (start-scripted-server! (close-delimited *large*)))
+  (sb-ext:gc :full t)
+  (let* ((before (reset-peak-memory!))
+         (outcome (fetch-one-hop "http://site.test/large" (server-address server)
+                                 (server-port server) :limit *large* :deadline 60))
+         (growth (- (peak-memory) before)))
+    (observe "body octets" (if (answer-p outcome) (length (answer-body outcome)) outcome))
+    (observe "VmHWM growth, KiB" growth)
+    (observe "the growth for an octet of body" (format nil "~,2F" (/ (* 1024 growth) *large*)))
+    (observe "where it goes" "once as it arrives, in segments, and once in the vector that is returned")))
+
 (let ((problems (reverse *problems*)))
   (verdict 7
            (if problems :fail :pass)

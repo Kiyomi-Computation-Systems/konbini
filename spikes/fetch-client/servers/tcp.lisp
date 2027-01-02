@@ -104,21 +104,31 @@
       (close (connection-stream connection) :abort t)
       (sb-bsd-sockets:socket-close socket :abort t))))
 
-(defun dotted (address)
-  (format nil "~{~D~^.~}" (coerce address 'list)))
+(defun address-text (address)
+  (if (= 4 (length address))
+      (format nil "~{~D~^.~}" (coerce address 'list))
+      (format nil "~(~{~2,'0x~2,'0x~^:~}~)" (coerce address 'list))))
 
 (defun accept-forever! (listener steps)
   (serapeum:nlet next ((number 1))
     (multiple-value-bind (socket address port) (sb-bsd-sockets:socket-accept listener)
-      (note "ACCEPT ~D from ~A:~D" number (dotted address) port)
+      (note "ACCEPT ~D from ~A:~D" number (address-text address) port)
       (sb-thread:make-thread #'serve! :arguments (list socket number steps)))
     (next (1+ number))))
 
+(defun bound-listener (address port)
+  "A socket bound to ADDRESS, which is IPv6 when it holds a colon."
+  (multiple-value-bind (class octets)
+      (if (find #\: address)
+          (values 'sb-bsd-sockets:inet6-socket (sb-bsd-sockets:make-inet6-address address))
+          (values 'sb-bsd-sockets:inet-socket (sb-bsd-sockets:make-inet-address address)))
+    (let ((listener (make-instance class :type :stream :protocol :tcp)))
+      (setf (sb-bsd-sockets:sockopt-reuse-address listener) t)
+      (sb-bsd-sockets:socket-bind listener octets port)
+      listener)))
+
 (defun main (spec)
-  (let ((listener (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
-    (setf (sb-bsd-sockets:sockopt-reuse-address listener) t)
-    (sb-bsd-sockets:socket-bind
-     listener (sb-bsd-sockets:make-inet-address (getf spec :address)) (getf spec :port))
+  (let ((listener (bound-listener (getf spec :address) (getf spec :port))))
     (sb-bsd-sockets:socket-listen listener 128)
     (note "LISTEN ~A:~D" (getf spec :address)
           (nth-value 1 (sb-bsd-sockets:socket-name listener)))

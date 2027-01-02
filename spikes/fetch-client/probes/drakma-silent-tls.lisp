@@ -2,6 +2,11 @@
 ;;;; the handshake, reads the request and says nothing. Which limit ends the
 ;;;; hop? It prints no verdict line: cases are decided by the libcurl probes.
 ;;;;
+;;;; Two lanes have a peer that drips instead: it answers, and then sends an octet of
+;;;; the body every half second, each well inside a read timeout.
+;;;;
+;;;; Drakma runs on OpenSSL through cl+ssl. The TLS library under curl here is GnuTLS.
+;;;;
 ;;;; Every lane has a server of its own and the lanes run side by side. Each
 ;;;; attempt is a thread, and after 30 seconds it is recorded as still blocked.
 ;;;; Its server is stopped afterwards, which is what ends the blocked read.
@@ -65,6 +70,19 @@
   (make-lane :title title :times times :limit limit :thunk thunk
              :server (start-tls-server! *certificate* :mode :silent :address "127.0.0.2")))
 
+(defun drip-for-ever! (lane)
+  "Once the server of LANE has read a request, answer it with a head and then an octet
+every half second, until the server is gone or the probe's time is."
+  (let ((server (lane-server lane)))
+    (wait-until (lambda () (find "GET / HTTP/1.1" (server-log server) :test #'search))
+                :timeout 10)
+    (tls-server-send! server (http-head "HTTP/1.1 200 OK" "Content-Length: 1000"))
+    (serapeum:nlet next ((left 100))
+      (sleep 0.5)
+      (when (and (plusp left) (sb-ext:process-alive-p (server-process server)))
+        (tls-server-send! server "x")
+        (next (1- left))))))
+
 (defun bounded? (lane)
   "Did every attempt end, and within a second after its limit?"
   (and (= (lane-times lane) (length (lane-results lane)))
@@ -115,11 +133,22 @@
                                  (hop server :connection-timeout 2))))))
        (deadlines (list (deadline-lane :deadline 2) (deadline-lane :deadline 5)))
        (timeouts (list (deadline-lane :timeout 2) (deadline-lane :timeout 5)))
-       (lanes (append own lisp-bio deadlines timeouts))
+       (dripping (list (lane ":connection-timeout 2 with *default-unwrap-stream-p* NIL, a dripping peer"
+                             1 2
+                             (lambda (server)
+                               (let ((cl+ssl:*default-unwrap-stream-p* nil))
+                                 (hop server :connection-timeout 2))))
+                       (lane "sb-sys:with-deadline of 5 s around the call, a dripping peer" 1 5
+                             (lambda (server)
+                               (with-limit (:deadline 5)
+                                 (hop server :connection-timeout 20))))))
+       (lanes (append own lisp-bio deadlines timeouts dripping))
        (descriptors (open-descriptors)))
   (dolist (lane lanes)
     (setf (lane-runner lane)
           (sb-thread:make-thread #'run-lane! :arguments (list lane))))
+  (dolist (lane dripping)
+    (sb-thread:make-thread #'drip-for-ever! :arguments (list lane)))
   (dolist (lane lanes)
     (sb-thread:join-thread (lane-runner lane)))
   (mapc #'report-lane lanes)
@@ -141,5 +170,9 @@
   (conclude 3
             (list (cons "sb-sys:with-deadline did not end the hop in time"
                         (every #'bounded? deadlines)))
-            (format nil "; the caller's with-deadline ends it, Drakma's own limits: ~:[none does~;one does~]"
-                    (some #'bounded? own))))
+            (format nil "; the caller's with-deadline ends it; Drakma's own :connection-timeout as it comes: ~:[does not~;does~]; the lane \"~A\": ~:[does not~;does, ~:*~D times of ~:*~D~], but it bounds each read and not the hop: with a dripping peer that lane ~:[was still blocked after ~D s~;ended~*~], with-deadline ~:[did not end it~;ended it in time~]; Drakma ran on OpenSSL, curl on GnuTLS"
+                    (some #'bounded? own)
+                    (lane-title (first lisp-bio))
+                    (and (every #'bounded? lisp-bio) (lane-times (first lisp-bio)))
+                    (first (lane-results (first dripping))) *cap*
+                    (bounded? (second dripping)))))

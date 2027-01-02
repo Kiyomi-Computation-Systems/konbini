@@ -19,9 +19,19 @@
   (format t "~&~%== ~A~%" title)
   (finish-output))
 
+(defvar *scratch* nil "The directory SCRATCH-DIRECTORY made, or NIL.")
+
+(defun without-paths (text)
+  "TEXT with <scratch>/ and <spike>/ for the two directories whose paths name this
+machine: the output is saved in a public repository."
+  (let ((shorter (if *scratch*
+                     (serapeum:string-replace-all (namestring *scratch*) text "<scratch>/")
+                     text)))
+    (serapeum:string-replace-all (namestring *spike-directory*) shorter "<spike>/")))
+
 (defun observe (label value)
   "Print one observation and return VALUE."
-  (format t "~&   ~A: ~S~%" label value)
+  (write-string (without-paths (format nil "   ~A: ~S~%" label value)))
   (finish-output)
   value)
 
@@ -31,7 +41,7 @@ several for one case; one failure fails the case."
   (check-type case-number (integer 1 14))
   (check-type status (member :pass :fail))
   (format t "~&VERDICT ~D | ~(~A~) | ~A~%" case-number status
-          (substitute #\Space #\Newline why))
+          (substitute #\Space #\Newline (without-paths why)))
   (finish-output)
   status)
 

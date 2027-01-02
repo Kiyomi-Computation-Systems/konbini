@@ -1,7 +1,8 @@
 ;;;; Case 12, second half: what happens when a non-local exit does unwind
-;;;; through curl_easy_perform or curl_multi_perform. It shows, and judges
-;;;; nothing of case 12: it prints no verdict line, so the runner counts nothing
-;;;; from it. The verdict of case 12 is callback-condition.lisp's.
+;;;; through curl_easy_perform or curl_multi_perform, which is shown and not judged;
+;;;; and that an interrupt does not, which is: a thread terminated at any moment of a
+;;;; whole FETCH-ONE-HOP, and a SIGINT, must leave no descriptor, handle or foreign
+;;;; memory. The verdict of case 12 is this one and callback-condition.lisp's.
 ;;;;
 ;;;; Each scenario is callback-unwind-child.lisp in a process of its own, under
 ;;;; a time limit, because it may crash or hang. This process only starts them,
@@ -12,6 +13,9 @@
 ;;;; interrupts are taken between two calls of curl only. The last lines say so.
 ;;;;
 ;;;; SCENARIO=<name> runs one of them alone.
+;;;;
+;;;; To watch the verdict fail: SPIKE_BREAK=interrupts has the children take interrupts
+;;;; at any time, as SBCL does by itself.
 
 (in-package #:fetch-client)
 
@@ -105,6 +109,14 @@ several lines."
               (next end (cons sample samples)))
             (nreverse samples))))))
 
+(defun threads-in-transfer (scenario)
+  "How many of the threads that SCENARIO terminated had made a multi handle by then,
+or NIL when it says nothing of it."
+  (let* ((mark "had made a multi handle by then: ")
+         (text (uiop:read-file-string (output-file scenario)))
+         (at (search mark text)))
+    (and at (parse-integer text :start (+ at (length mark)) :junk-allowed t))))
+
 (defun growth (scenario)
   "What SCENARIO held more at its last sample than at its first."
   (let* ((samples (samples scenario))
@@ -146,8 +158,18 @@ few hundred octets with what threads cache; one lost handle is over 20,000."
                                             (or (uiop:string-prefix-p "terminate-" name)
                                                 (uiop:string-prefix-p "sigint-" name))))
                                      (mapcar #'car chosen)))
-         (leaky (remove-if #'nothing-left? interrupted)))
-    (observe "interrupts of the hop's own way leave nothing"
-             (if leaky
-                 (format nil "fail: ~{~A~^, ~}" leaky)
-                 (format nil "pass: ~{~A~^, ~}" interrupted)))))
+         (leaky (remove-if #'nothing-left? interrupted))
+         ;; Most threads must have been terminated while curl held something.
+         (idle (remove-if (lambda (name)
+                            (let ((count (threads-in-transfer name)))
+                              (or (null count) (> count 25))))
+                          interrupted))
+         (missing (remove-if (lambda (name) (member name interrupted :test #'string=))
+                             '("terminate-waiting-multi" "terminate-receiving-multi"
+                               "terminate-handshake-multi" "sigint-multi"))))
+    (verdict 12
+             (if (or leaky idle missing) :fail :pass)
+             (if (or leaky idle missing)
+                 (format nil "~@[an interrupt mid-hop left something, or died: ~{~A~^, ~}; ~]~@[too few threads were in a transfer: ~{~A~^, ~}; ~]~@[not run: ~{~A~^, ~}~]"
+                         leaky idle missing)
+                 "a thread terminated at any moment of a hop, 50 times each with a silent peer, a body at full speed and a TLS handshake unanswered, leaves nothing, nor does a SIGINT"))))

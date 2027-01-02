@@ -1,0 +1,111 @@
+$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/url-and-netrc.lisp
+   SPIKE_BREAK: NIL
+
+== URLs that two parsers may read in two ways
+   http://good.test/: (200 :HOST "good.test")
+   http://good.test\@evil.test/: (:REFUSED-USERINFO
+                                  "URL rejected: Credentials was passed in the URL when prohibited")
+   http://good.test#@evil.test/: (200 :HOST "good.test")
+   http://good.test?@evil.test/: (200 :HOST "good.test")
+   http://good.test/@evil.test/: (200 :HOST "good.test")
+   http://good.test;@evil.test/: (:REFUSED-USERINFO
+                                  "URL rejected: Credentials was passed in the URL when prohibited")
+   http://good.test%40evil.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+   http://good.test%2f.evil.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+   http://good.test%00.evil.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+   http://good%2etest/: (200 :HOST "good.test")
+   http://good.test;evil.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+   http://good.test,evil.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+   http://good.test evil.test/: (:REFUSED-URL
+                                 "URL rejected: Malformed input to a URL function")
+   http://good.testevil.test/ (with a tab): (:REFUSED-URL
+                                             "URL rejected: Malformed input to a URL function")
+   http://good.test:80:81/: (:REFUSED-URL
+                             "URL rejected: Port number was not a decimal number between 0 and 65535")
+   http://good.test:/: (200 :HOST "good.test")
+   http://good.test:0/: (200 :HOST "good.test:0")
+   http://good.test:99999/: (:REFUSED-URL
+                             "URL rejected: Port number was not a decimal number between 0 and 65535")
+   http://good.test:+81/: (:REFUSED-URL
+                           "URL rejected: Port number was not a decimal number between 0 and 65535")
+   http:/good.test/: (200 :HOST "good.test")
+   http:///good.test/: (200 :HOST "good.test")
+   http:////good.test/: (:REFUSED-URL
+                         "URL rejected: Unsupported number of slashes following scheme")
+   http:good.test/: (:REFUSED-URL
+                     "URL rejected: Port number was not a decimal number between 0 and 65535")
+   http:\\good.test/: (:REFUSED-URL
+                       "URL rejected: Port number was not a decimal number between 0 and 65535")
+    http://good.test/: (:REFUSED-URL
+                        "URL rejected: Malformed input to a URL function")
+   good.test/: (200 :HOST "good.test")
+   HTTP://GOOD.TEST/: (200 :HOST "GOOD.TEST")
+   http://good.test../: (200 :HOST "good.test..")
+   http://.good.test/: (200 :HOST ".good.test")
+   http://ｇood.test/: (:REFUSED-URL
+                       "URL using bad/illegal format or missing URL")
+   http://good。test/: (:REFUSED-URL
+                       "URL using bad/illegal format or missing URL")
+   http://127.1/: (200 :HOST "127.0.0.1")
+   http://0x7f.1/: (200 :HOST "127.0.0.1")
+   http://017700000001/: (200 :HOST "127.0.0.1")
+   http://127.0.0.1./: (200 :HOST "127.0.0.1.")
+   http://[::1]/: (200 :HOST "[::1]")
+   http://[::ffff:127.0.0.1]/: (200 :HOST "[::ffff:127.0.0.1]")
+   http://[::1%25lo]/: (200 :HOST "[::1]")
+   http://[::1]evil.test/: (:REFUSED-URL
+                            "URL rejected: Port number was not a decimal number between 0 and 65535")
+
+== URLs with a user name or a password
+   http://user:word@good.test/: (:REFUSED-USERINFO
+                                 "URL rejected: Credentials was passed in the URL when prohibited")
+   http://user@good.test/: (:REFUSED-USERINFO
+                            "URL rejected: Credentials was passed in the URL when prohibited")
+   http://:word@good.test/: (:REFUSED-USERINFO
+                             "URL rejected: Credentials was passed in the URL when prohibited")
+   http://@good.test/: (:REFUSED-USERINFO
+                        "URL rejected: Credentials was passed in the URL when prohibited")
+   http://:@good.test/: (:REFUSED-USERINFO
+                         "URL rejected: Credentials was passed in the URL when prohibited")
+   http://good.test@evil.test/: (:REFUSED-USERINFO
+                                 "URL rejected: Credentials was passed in the URL when prohibited")
+   http://good.test:80@evil.test/: (:REFUSED-USERINFO
+                                    "URL rejected: Credentials was passed in the URL when prohibited")
+   http://good.test%5c@evil.test/: (:REFUSED-USERINFO
+                                    "URL rejected: Credentials was passed in the URL when prohibited")
+   http://a@b@good.test/: (:REFUSED-USERINFO
+                           "URL rejected: Credentials was passed in the URL when prohibited")
+
+== the host curl would take if userinfo were not refused
+   http://good.test\@evil.test/: (200 :HOST "evil.test")
+   http://good.test;@evil.test/: (200 :HOST "evil.test")
+   http://a@b@good.test/: (:REFUSED-URL "URL rejected: Bad hostname")
+
+== the same over https: the name for SNI
+   https://good.test/: (:DEADLINE :SNI
+                        "Hostname in TLS extension: \"good.test\"" :HOST
+                        "Host: good.test")
+   https://good.test\@evil.test/: (:REFUSED-USERINFO :SNI NIL :HOST NIL)
+   https://good.test#@evil.test/: (:DEADLINE :SNI
+                                   "Hostname in TLS extension: \"good.test\""
+                                   :HOST "Host: good.test")
+   https://good%2etest/: (:DEADLINE :SNI
+                          "Hostname in TLS extension: \"good.test\"" :HOST
+                          "Host: good.test")
+   https://good.test./: (:DEADLINE :SNI
+                         "Hostname in TLS extension: \"good.test\"" :HOST
+                         "Host: good.test.")
+   https://127.1/: (:DEADLINE :SNI NIL :HOST "Host: 127.0.0.1")
+
+== what this process's .netrc and .curlrc added to the requests so far
+   Authorization fields: NIL
+   X-From-Curlrc fields: NIL
+   requests: 20
+
+== control: CURLOPT_NETRC is CURL_NETRC_OPTIONAL
+   http://good.test/: (200 :HOST "good.test")
+   Authorization fields: ("Basic bmV0cmMtdXNlcjpuZXRyYy13b3Jk")
+
+== conclusion
+VERDICT 1 | pass | URLs with userinfo: nine refused, nothing sent; 20 requests, none with credentials though HOME has a .netrc for the host (control sent them)
+[exit status 0]

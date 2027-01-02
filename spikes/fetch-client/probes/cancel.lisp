@@ -1,13 +1,15 @@
 ;;;; Case 11: the flag is set from another thread while a slow body is in
-;;;; flight. Passes when the call returns within one second and frees its
-;;;; resources: as many descriptors and threads after as before, and the easy
-;;;; and multi handles it made are those it cleaned up.
+;;;; flight, and while a hop is in any other phase. Passes when every call returns
+;;;; as :CANCELLED within one second and frees its resources: as many descriptors and
+;;;; threads after as before, and the easy and multi handles it made are those it
+;;;; cleaned up.
 ;;;;
-;;;; The verdict is on a body that drips an octet every 100 ms, performed the
-;;;; hop's own way, turn by turn through a multi handle. Every other phase of a
-;;;; hop is an observation, and its worst time is in the verdict's reason: TCP
-;;;; unanswered, the TLS handshake unanswered, no answer to the request, a
-;;;; stalled body, and a body at full speed. The same is measured with
+;;;; The verdict is on every phase, performed the hop's own way, turn by turn through
+;;;; a multi handle: a body that drips an octet every 100 ms, TCP unanswered, the TLS
+;;;; handshake unanswered, no answer to the request, a stalled body, and a body at
+;;;; full speed. The worst time of each is in the verdict's reason. The dripping body
+;;;; alone proves little: curl's progress callback reads the flag there too. What the
+;;;; same costs is measured with
 ;;;; curl_easy_perform (:WAY :EASY), which reads the flag only when curl runs the
 ;;;; progress callback: about once a second in a stalled body (also measured with
 ;;;; CANCEL! set just after that tick, its worst case), never before a connection
@@ -17,12 +19,14 @@
 ;;;; delay before CANCEL! is spread over one second, to sample every phase of a
 ;;;; turn and of curl's tick.
 ;;;;
-;;;; SPIKE_BREAK makes the verdict fail, to show that it can (all but the last
-;;;; touch the dripping body only):
+;;;; SPIKE_BREAK makes the verdict fail, to show that it can (the first three touch
+;;;; the dripping body only):
 ;;;;   no-cancel   the flag that is set is not the hop's
 ;;;;   late        1.2 s pass between the start of the clock and CANCEL!
 ;;;;   leak        a descriptor is left open after each hop
 ;;;;   no-cleanup  curl_easy_cleanup is not called (every situation)
+;;;;   no-turn     the loop of turns does not read the flag, only curl's progress
+;;;;               callback does (every situation)
 
 (require "sb-bsd-sockets")
 (in-package #:fetch-client)
@@ -71,6 +75,19 @@
                     (lambda (function flag)
                       (push (get-internal-real-time) *looks*)
                       (funcall function flag)))
+
+(defvar *in-callback?* nil "True while curl's progress callback runs, for a break.")
+
+(when (break? "no-turn")
+  (sb-int:encapsulate 'multi-perform! 'break
+                      (lambda (function multi)
+                        (let ((*in-callback?* t)) (funcall function multi))))
+  (sb-int:encapsulate 'perform! 'break
+                      (lambda (function handle)
+                        (let ((*in-callback?* t)) (funcall function handle))))
+  (sb-int:encapsulate 'hop-cancelled? 'break
+                      (lambda (function hop)
+                        (and *in-callback?* (funcall function hop)))))
 
 (defun resources ()
   "The process's open descriptors and OS threads."
@@ -266,8 +283,12 @@ turn, every CANCEL! would come at the same point of one."
         "no answer to the request" "a stalled body" "a stalled body, just after curl's tick"
         "a body at full speed"))
 
+(defvar *failed* '() "The phases the hop's own way did not pass, newest first.")
+
 (defun both-ways! (label url address port multi-offsets easy-offsets &rest options)
-  (apply #'situation! label url address port multi-offsets :way :multi options)
+  "Judge LABEL by the :MULTI way, and only measure the :EASY one."
+  (unless (apply #'situation! label url address port multi-offsets :way :multi options)
+    (push label *failed*))
   (apply #'situation! label url address port easy-offsets :way :easy options))
 
 (with-server (drip (start-scripted-server!
@@ -290,6 +311,8 @@ turn, every CANCEL! would come at the same point of one."
                       (spread *runs*)
                       :await-body? t :dripping? t
                       :deadline (if (break? "no-cancel") 2 30))
+        (unless passed?
+          (push "a dripping body" *failed*))
         (situation! "a dripping body"
                     "http://site.test/" (server-address drip) (server-port drip)
                     (spread (runs-of 5)) :await-body? t :deadline 30 :way :easy)
@@ -338,10 +361,11 @@ turn, every CANCEL! would come at the same point of one."
                  (list (length *made*) (length *cleaned*)))
         (print-latencies! *phases*)
         (verdict 11
-                 (if passed? :pass :fail)
-                 (format nil "dripping body, ~D runs: worst ~,3F s from CANCEL! to return; ~
+                 (if *failed* :fail :pass)
+                 (format nil "~:[every phase cancelled within a second, all freed~;FAILED ~:*~{~A~^, ~}~]; ~
+                              dripping body, ~D runs: worst ~,3F s from CANCEL! to return; ~
                               ~D of ~D freed descriptors, threads and both handles; worst ~
                               of every phase, ms:~{ ~A ~A~^,~}"
-                         *runs* worst freed *runs*
+                         (reverse *failed*) *runs* worst freed *runs*
                          (alexandria:mappend (lambda (label) (list label (worst-of label :multi)))
                                              *phases*)))))))

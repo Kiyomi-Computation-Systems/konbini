@@ -2,12 +2,13 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == the environment
    SPIKE_BREAK: ""
-   C getenv before the hops: (("http_proxy" "http://127.0.0.4:41303")
-                              ("https_proxy" "http://127.0.0.4:41303")
-                              ("HTTP_PROXY" "http://127.0.0.4:41303")
-                              ("HTTPS_PROXY" "http://127.0.0.4:41303")
-                              ("ALL_PROXY" "http://127.0.0.4:41303")
-                              ("all_proxy" "http://127.0.0.4:41303")
+   curl is initialized already: NIL
+   C getenv before the hops: (("http_proxy" "http://127.0.0.4:42935")
+                              ("https_proxy" "http://127.0.0.4:42935")
+                              ("HTTP_PROXY" "http://127.0.0.4:42935")
+                              ("HTTPS_PROXY" "http://127.0.0.4:42935")
+                              ("ALL_PROXY" "http://127.0.0.4:42935")
+                              ("all_proxy" "http://127.0.0.4:42935")
                               ("NO_PROXY" "unrelated.invalid")
                               ("no_proxy" "unrelated.invalid"))
 
@@ -15,7 +16,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("content-length" . "6"))
    body octets: 6
-   connected to: ("127.0.0.2" 38701)
+   connected to: ("127.0.0.2" 36841)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL
@@ -23,8 +24,8 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 == https
    answer, status: 200
    headers: (("content-type" . "text/html"))
-   body octets: 5113
-   connected to: ("127.0.0.2" 33261)
+   body octets: 5135
+   connected to: ("127.0.0.2" 43569)
    used a proxy: NIL
    connections to the proxy: 0
    the proxy's requests so far: NIL

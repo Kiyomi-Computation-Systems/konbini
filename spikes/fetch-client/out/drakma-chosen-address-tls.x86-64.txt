@@ -1,22 +1,35 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-chosen-address-tls.lisp
 
+; file: <checkout>/spikes/fetch-client/probes/drakma-common-child.lisp
+; in: DEFUN OBSERVE-VERSIONS
+;     (FETCH-CLIENT::OBSERVE-TLS-LIBRARIES)
+; 
+; caught STYLE-WARNING:
+;   undefined function: FETCH-CLIENT::OBSERVE-TLS-LIBRARIES
+; 
+; compilation unit finished
+;   Undefined function:
+;     OBSERVE-TLS-LIBRARIES
+;   caught 1 STYLE-WARNING condition
+
 == versions
    directories added to the registry: ("drakma-2.0.10" "puri-20260406-4bbab89"
                                        "chipz-20261226-4e2d5f7")
    cl+ssl, usocket: ("cl-plus-ssl-20261219-7e2df33" "usocket-0.9.0")
-   OpenSSL: "OpenSSL 3.5.7 9 Jun 2026"
+   TLS libraries: Drakma's, and curl's: ("OpenSSL 3.5.7 9 Jun 2026"
+                                         "GnuTLS/3.8.13")
 
 == a certificate for the name
-   way A, :real-host: (:STATUS 200 :OCTETS 5567 :URI "https://site.test:42129/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5589 :URI "https://site.test:41689/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5567 :CONNECTED-TO
-                                    "127.0.0.2:42129")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5589 :CONNECTED-TO
+                                    "127.0.0.2:41689")
 
 == the right certificate only for a client that sends the name site.test
-   way A, :real-host: (:STATUS 200 :OCTETS 5832 :URI "https://site.test:44103/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5876 :URI "https://site.test:43607/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5832 :CONNECTED-TO
-                                    "127.0.0.2:44103")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5876 :CONNECTED-TO
+                                    "127.0.0.2:43607")
 
 == a certificate for other.test
    way A, :real-host: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME :TEXT
@@ -48,21 +61,21 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                     :IS-AN-ERROR? T)
 
 == common name site.test, alternative name other.test
-   way A, :real-host: (:STATUS 200 :OCTETS 5571 :URI "https://site.test:44481/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5593 :URI "https://site.test:44807/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5571 :CONNECTED-TO
-                                    "127.0.0.2:44481")
-   both ways accepted the common name although there is an alternative name: (T
-                                                                              T)
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5593 :CONNECTED-TO
+                                    "127.0.0.2:44807")
    libcurl against the same certificate: (:TLS-FAILURE
                                           "SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
+   both ways accepted the common name although there is an alternative name: (T
+                                                                              T)
 
 == Drakma's default, :verify not given
-   a certificate from a stranger: (:STATUS 200 :OCTETS 5577 :URI
-                                   "https://site.test:41529/")
-   a certificate for other.test: (:STATUS 200 :OCTETS 5569 :URI
-                                  "https://site.test:34437/")
+   a certificate from a stranger: (:STATUS 200 :OCTETS 5599 :URI
+                                   "https://site.test:37051/")
+   a certificate for other.test: (:STATUS 200 :OCTETS 5591 :URI
+                                  "https://site.test:41299/")
 
 == conclusion
-   drakma case 2: "pass: five checks hold; :verify :required must be given, the default checks nothing"
+   drakma case 2: "pass: five checks hold; :verify :required must be given, the default checks nothing; a certificate whose alternative name is another host and whose common name is this one was ACCEPTED by Drakma (cl+ssl falls back to the common name) and refused by libcurl; Drakma ran on OpenSSL, curl on GnuTLS"
 [exit status 0]

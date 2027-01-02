@@ -2,14 +2,19 @@
 ;;;; neither the limit on the body nor curl's limit on a head counts them, and
 ;;;; nobody reads them. Passes when 16 MB of them are stopped at the hop's cap
 ;;;; with little memory used, a response with no more than the cap comes back
-;;;; whole, and one octet more than the cap is refused.
+;;;; whole, and one octet more than the cap is refused. The cap counts from the end
+;;;; of the head, so a head may not be able to hide its end: a field named HTTP/x,
+;;;; which looks like a status line, must change neither the cap nor the fields
+;;;; before it.
 ;;;;
-;;;; Not one of the fourteen cases: its last line is an observation.
+;;;; It gives a verdict on case 7, whose limit would otherwise not hold.
 ;;;;
 ;;;; To watch it fail, and to see whose the memory was, set SPIKE_BREAK:
 ;;;;   no-cap            no cap, and each trailer line is made into strings, as the
 ;;;;                     hop did before it had one
 ;;;;   no-cap-no-strings no cap, no strings: what is left is curl's own
+;;;;   status-anywhere   any line that begins with HTTP/ is taken for a status line,
+;;;;                     as the hop did once
 
 (in-package #:fetch-client)
 
@@ -39,14 +44,22 @@ vector, a string of it, and a copy of that without the CRLF."
                         (string-of-line count))
                       (funcall function hop count)))
 
-(defun trailers-file! (name lines)
-  "A chunked response with the body \"hello\" and LINES as trailers, as a file."
+(sb-int:encapsulate 'receive-header-line! 'forget
+                    (lambda (function hop line)
+                      (when (and (equal *break* "status-anywhere")
+                                 (uiop:string-prefix-p "HTTP/" line))
+                        (setf (hop-head-status hop) nil))
+                      (funcall function hop line)))
+
+(defun trailers-file! (name lines fields)
+  "A chunked response with FIELDS in its head, the body \"hello\" and LINES as
+trailers, as a file."
   (let ((file (scratch-file name)))
     (with-open-file (stream file :direction :output :if-exists :supersede
                                  :element-type '(unsigned-byte 8))
       (flet ((put! (control &rest arguments)
                (write-sequence (text-to-octets (apply #'format nil control arguments)) stream)))
-        (put! "~A" (http-head "HTTP/1.1 200 OK" "Transfer-Encoding: chunked"))
+        (put! "~A" (apply #'http-head "HTTP/1.1 200 OK" "Transfer-Encoding: chunked" fields))
         (put! "5~C~Chello~2:*~C~C0~2:*~C~C" #\Return #\Newline)
         (dolist (line lines)
           (put! "~A~C~C" line #\Return #\Newline))
@@ -57,13 +70,13 @@ vector, a string of it, and a copy of that without the CRLF."
   "A trailer line of OCTETS octets, its CRLF included."
   (format nil "X-Pad: ~A" (make-string (- octets 9) :initial-element #\a)))
 
-(defun fetch-measured (title lines)
+(defun fetch-measured (title lines &rest fields)
   "A property list: the outcome, and what was used to get it."
   (section title)
   (setf *trailer-calls* 0 *most-malloc* 0)
   (with-server (server (start-scripted-server!
                         `((:await-request)
-                          (:send-file ,(trailers-file! "trailers" lines)))))
+                          (:send-file ,(trailers-file! "trailers" lines fields)))))
     (sb-ext:gc :full t)
     (let* ((malloc (malloc-in-use))
            (consed (sb-ext:get-bytes-consed))
@@ -81,6 +94,21 @@ vector, a string of it, and a copy of that without the CRLF."
                (round (- (max malloc *most-malloc*) malloc) 1024))
       (observe "octets Lisp allocated, KiB" (round garbage 1024))
       (list :outcome outcome :growth growth))))
+
+(defun location-kept? (status-line &rest lines)
+  "Send a 302 whose Location is followed by LINES. True when the answer is the 302
+with its Location."
+  (section (format nil "a Location, then ~{~A~^, ~}" lines))
+  (with-server (server (start-scripted-server!
+                        `((:await-request)
+                          (:send ,(apply #'http-head status-line "Location: /next"
+                                         (append lines '("Content-Length: 0")))))))
+    (let ((outcome (observe-outcome
+                    (fetch-one-hop "http://site.test/" (server-address server)
+                                   (server-port server) :deadline 5))))
+      (and (answer-p outcome)
+           (= 302 (answer-status outcome))
+           (equal "/next" (answer-header outcome "location"))))))
 
 (defun whole? (result)
   (let ((outcome (getf result :outcome)))
@@ -105,15 +133,28 @@ vector, a string of it, and a copy of that without the CRLF."
        (over (fetch-measured "one octet more than the cap"
                              (cons (line-of (1+ (/ *cap* 16)))
                                    (make-list 15 :initial-element (line-of (/ *cap* 16))))))
+       (hidden (fetch-measured "the same 16 MB, and a field HTTP/x: 100 in the head"
+                               (make-list 4000 :initial-element (line-of 4000))
+                               "HTTP/x: 100"))
+       (kept? (and (location-kept? "HTTP/1.1 302 Found" "HTTP/x: y")
+                   (location-kept? "HTTP/1.1 302 Found" "HTTP/1.1: 100" "HTTP/1.1 : 100")))
+       (after-interim? (location-kept? (format nil "HTTP/1.1 103 Early Hints~C~CLink: </a>~2:*~C~C~2:*~C~CHTTP/1.1 302 Found" #\Return #\Newline)
+                                       "HTTP/x: y"))
        (problems
-         (remove nil (list (unless (stopped? flood) "16 MB of trailers were not stopped")
+         (remove nil (list (unless (and (stopped? hidden)
+                                        (<= (getf hidden :growth) *growth-bound*))
+                             (format nil "with HTTP/x: 100 in the head 16 MB of trailers were not stopped, or the peak grew too much: ~D KiB"
+                                     (getf hidden :growth)))
+                           (unless (and kept? after-interim?)
+                             "a field named HTTP/... dropped the Location before it") (unless (stopped? flood) "16 MB of trailers were not stopped")
                            (when (> (getf flood :growth) *growth-bound*)
                              (format nil "the peak grew by ~D KiB" (getf flood :growth)))
                            (unless (whole? under) "trailers of the cap were refused")
                            (unless (stopped? over) "an octet more than the cap was accepted")))))
   (section "conclusion")
-  (observe "trailers"
+  (verdict 7
+           (if problems :fail :pass)
            (if problems
-               (format nil "fail: ~{~A~^; ~}" problems)
-               (format nil "pass: 16 MB of them stopped at ~D octets, the peak grew by ~D KiB; exactly the cap passes, one octet more does not"
-                       *cap* (getf flood :growth)))))
+               (format nil "~{~A~^; ~}" problems)
+               (format nil "16 MB of trailers stopped at ~D octets, the peak grew by ~D KiB, by ~D with a field HTTP/x: 100 in the head; exactly the cap passes, one octet more does not; such a field drops no Location"
+                       *cap* (getf flood :growth) (getf hidden :growth)))))

@@ -58,7 +58,7 @@
            (mapcar (lambda (system)
                      (car (last (pathname-directory (asdf:system-source-directory system)))))
                    '("cl+ssl" "usocket")))
-  (observe "OpenSSL" (cffi:foreign-funcall "OpenSSL_version" :int 0 :string)))
+  (observe-tls-libraries))
 
 ;;; The system resolver, watched. usocket asks it through one function,
 ;;; SB-BSD-SOCKETS:GET-HOST-BY-NAME (getaddrinfo), numeric addresses included.
@@ -82,6 +82,16 @@
 (defun names-asked ()
   "The names that are not numeric addresses the resolver was asked for."
   (remove-if #'numeric? (reverse *resolver-asked*)))
+
+;;; Drakma's own User-Agent names the kernel of the machine, and the servers' logs are
+;;; part of the saved output.
+(defparameter *user-agent* "konbini-spike")
+
+(defun observe-tls-libraries ()
+  "Drakma and the hop do not run on one TLS library here."
+  (observe "TLS libraries: Drakma's, and curl's"
+           (list (cffi:foreign-funcall "OpenSSL_version" :int 0 :string)
+                 (getf (curl-version-info) :ssl-version))))
 
 ;;; One request, as a property list
 
@@ -111,7 +121,7 @@ ADDRESS leaves it to the resolver."
   (outcome-of
     (multiple-value-bind (body status headers uri)
         (apply #'drakma:http-request url
-               :redirect nil :real-host address arguments)
+               :redirect nil :real-host address :user-agent *user-agent* arguments)
       (declare (ignore headers))
       (list :status status :octets (length body) :uri (princ-to-string uri)))))
 
@@ -145,7 +155,8 @@ connected to; Drakma only speaks HTTP over the stream."
                              (start-tls! (usocket:socket-stream socket) tls-host ca-file)
                              (usocket:socket-stream socket))))
              (multiple-value-bind (body status)
-                 (drakma:http-request url :redirect nil :stream (wrap-for-drakma stream))
+                 (drakma:http-request url :redirect nil :user-agent *user-agent*
+                                          :stream (wrap-for-drakma stream))
                (list :status status :octets (length body) :connected-to peer)))
         (usocket:socket-close socket)))))
 

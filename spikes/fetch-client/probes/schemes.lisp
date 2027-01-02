@@ -6,6 +6,10 @@
 ;;;; reports any open of it, by anyone. "No connection" is held by a recording
 ;;;; server, which the URL names and the hop is also pointed at.
 ;;;;
+;;;; The restriction that refuses is CURLOPT_PROTOCOLS: curl holds the target of a
+;;;; redirect to it as well. CURLOPT_REDIR_PROTOCOLS matters only when a caller both
+;;;; turns following on and opens the other; the lines "following forced on" show it.
+;;;;
 ;;;; SPIKE_BREAK=open-protocols sets CURLOPT_PROTOCOLS_STR and
 ;;;; CURLOPT_REDIR_PROTOCOLS_STR to "all" after the hop's own options, which is
 ;;;; the hop without its restriction.
@@ -134,15 +138,26 @@ happened."
                                :recorder-connections others
                                :file-opened touched)))
         ;; What the transport would do if a caller turned following on by
-        ;; mistake: an observation, not part of the verdict.
-        (let ((followed (tweaked-hop "http://site.test/start"
-                                     (server-address first-server)
-                                     (server-port first-server)
-                                     (lambda (handle)
-                                       (set-option! handle :follow-location 1)))))
-          (observe "  with following forced on (REDIR_PROTOCOLS kept)"
-                   (append (summary followed)
-                           (list :file-opened (touched? watch)))))
+        ;; mistake, and which restriction refuses: an observation, not part of
+        ;; the verdict.
+        (flet ((observe-followed (label &rest opened)
+                 (let ((followed (tweaked-hop "http://site.test/start"
+                                              (server-address first-server)
+                                              (server-port first-server)
+                                              (lambda (handle)
+                                                (set-option! handle :follow-location 1)
+                                                (dolist (option opened)
+                                                  (set-option! handle option "all")))
+                                              :deadline 2)))
+                   (observe label (append (summary followed)
+                                          (list :file-opened (touched? watch)))))))
+          (observe-followed "  following forced on, both restrictions kept")
+          (observe-followed "  following forced on, PROTOCOLS kept, REDIR_PROTOCOLS opened"
+                            :redirect-protocols)
+          (observe-followed "  following forced on, PROTOCOLS opened, REDIR_PROTOCOLS kept"
+                            :protocols)
+          (observe-followed "  following forced on, both opened"
+                            :protocols :redirect-protocols))
         (and (answer-p outcome)
              (= 302 (answer-status outcome))
              (equal location (answer-header outcome "location"))

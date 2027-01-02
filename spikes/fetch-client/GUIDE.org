@@ -4,7 +4,7 @@
 
 - You own exactly one new file, =probes/<name>.lisp=, and change nothing else.
   The runner finds it by itself. A file the probe starts as a process of its
-  own is =probes/<name>-child.lisp=, which the runner does not run.
+  own, or loads, is =probes/<name>-child.lisp=, which the runner does not run.
 - If the core lacks something, say so in your report and work around it in your
   own file.
 - Print what you observed, not only the verdict. =RESULT.org= quotes it.
@@ -25,9 +25,26 @@ spikes/fetch-client/env sh -c 'PROBE=close-delimited make spike NAME=fetch-clien
 
 The full run saves =out/<probe>.<machine>.txt= for each probe and fails unless
 all fourteen cases pass and every probe exits with 0; under the table it names
-those that did not, whatever verdicts they printed. A probe gets 180 seconds. A pass printed by a probe
-that then hung or died counts as a failure, and a case nobody gave a verdict on
-is listed as =NO VERDICT=.
+those that did not, whatever verdicts they printed. A probe gets 180 seconds. A
+pass printed by a probe that then hung or died counts as a failure.
+
+A case may have verdicts from several probes. It passes only when every verdict
+line for it passes and every probe that =run.lisp= names for it (=*cases*=) gave
+one; a case where one of those said nothing is listed as =NO VERDICT=. The "why"
+of the table joins them. Those with more than one:
+
+| 1  | =chosen-address=, =url-and-netrc= (no credentials are ever sent)           |
+| 2  | =chosen-address-tls=, =trust-env= (the environment does not decide whom a hop trusts); =saved-core= only if it finds a failure |
+| 7  | =plain-limit=, =trailers= (the cap on them), =wire-octets= (the cap on what arrives) |
+| 12 | =callback-condition=, =callback-unwind= (a terminated thread leaves nothing) |
+
+=gzip-bomb='s verdict on case 6 also needs codings that were not asked for to be
+refused, and =cancel='s on case 11 needs every phase of a hop to be cancelled in
+time. =request-headers=, =saved-core= and the three =drakma-= probes print no
+verdict; their last line says pass or fail.
+
+The runner deletes =out/tmp/=, which holds throwaway private keys, at the start and
+at the end of a whole run, and after one probe alone what that probe left.
 
 * The words of a probe
 
@@ -45,8 +62,12 @@ is listed as =NO VERDICT=.
 | =(status-field "VmRSS")=                | any KiB field of =/proc/self/status=                           |
 | =(malloc-in-use)=                       | the octets malloc has handed out: foreign memory, exactly      |
 
-A case may have several verdict lines; one =:fail= fails it. SBCL itself is
-about 220 MiB resident, so report the growth of the peak, not the peak alone.
+=observe= and =verdict= write =<scratch>/= and =<spike>/= for the two directories
+whose paths would name this machine; the output is public. Print nothing else that
+does: a kernel version, a host name, a user's name.
+
+SBCL itself is about 220 MiB resident, so report the growth of the peak, not the
+peak alone.
 
 * fetch-one-hop
 
@@ -55,6 +76,7 @@ about 220 MiB resident, so report the growth of the peak, not the peak alone.
                :limit 1048576            ; octets, after decompression
                :deadline 10              ; seconds, any positive real
                :flag flag                ; (make-cancel-flag); (cancel! flag) from any thread
+               :headers '(("If-None-Match" . "\"v1\""))   ; more fields of the request
                :accept-encoding "gzip, deflate"   ; any other coding is refused; NIL: as it was sent
                :ca-file (certificate-file authority)
                :on-chunk (lambda (octets) ...)    ; runs inside the write callback
@@ -64,7 +86,20 @@ about 220 MiB resident, so report the growth of the peak, not the peak alone.
 #+end_src
 
 The address is numeric text; anything else signals =not-a-numeric-address=. The
-port is where it connects, whatever port the URL names.
+port is where it connects, whatever port the URL names. Once the connection is
+made, TLS included, and before the request is sent, the hop compares the address
+and port that curl reports with those chosen, by value: =0:0:0:0:0:0:0:1= is =::1=.
+It takes any address it is given, =0.0.0.0= and =::ffff:127.0.0.1= among them, which
+both reach this machine: refusing them is for the caller.
+
+=:headers= signals =refused-header= for a name that is not a token, for a value with
+a CR, an LF, a NUL or another control character, and for the fields that are the
+hop's own (=*own-headers*=): =Host= (the name that the URL, SNI and the certificate
+check use), =Content-Length= and =Transfer-Encoding= (they would give a GET a body,
+or hide a second request in it), =Accept-Encoding= (it has its own argument, on
+which the refusal of codings rests), and =Connection=, =TE=, =Trailer=, =Upgrade=,
+=Expect=, =Keep-Alive= and =Proxy-Connection= (they speak of the connection). The
+caller answers for the rest: nothing stops it from giving an =Authorization=.
 
 It returns an =answer= (=answer-status=, =answer-headers=, =answer-body=,
 =answer-address=, =answer-port=, =answer-octets=, =answer-used-proxy?=,
@@ -74,17 +109,42 @@ It returns an =answer= (=answer-status=, =answer-headers=, =answer-body=,
 
 | =:deadline=         | the time for the whole hop ran out                                 |
 | =:cancelled=        | the flag was set                                                   |
-| =:too-large=        | code 63: curl's own check stopped it; code 23: a callback did, for the body or for over 16 KiB of trailers |
+| =:too-large=        | code 63: curl's own check stopped it; otherwise the hop did, for the body, for over 16 KiB of trailers, or for too many octets on the wire; the message says which |
 | =:refused-encoding= | a =Content-Encoding= that was not asked for; no body was delivered |
 | =:refused-scheme=   | curl's protocol list refused the URL; no connection was made       |
 | =:refused-url=      | curl could not read the URL                                        |
+| =:refused-userinfo= | the URL holds a user name or a password; no connection was made    |
+| =:wrong-address=    | the connection went to another address or port; no request was sent |
 | =:connect-failure=  | no connection; code 6 would mean that a name was looked up         |
 | =:tls-failure=      | the handshake or the certificate                                   |
 | =:callback-failure= | a Lisp error in a callback, kept in =failure-condition=            |
-| =:transfer-failure= | anything else: a body shorter than its Content-Length, an HTTP/0.9 response |
+| =:transfer-failure= | anything else: a body shorter than its Content-Length, an HTTP/0.9 response, a TLS connection cut without a goodbye |
+
+What an =answer= promises: the response ended the way its framing says. With a
+=Content-Length= or chunks that is every octet the peer framed. Without them a
+plain HTTP connection that was cut looks like one that was closed
+(=close-delimited=). And curl has no option that reports a compressed body which
+stops in the middle: half of a gzip file comes back as a 200 with what could be
+inflated (=gzip-bomb=).
 
 Things to know:
 
+- Three caps end a hop as =:too-large=. =:limit= counts the body as it is
+  delivered. Trailers have 16 KiB of their own. And what arrives on the connection,
+  before chunks or compression are taken off, may be 12 octets for each of =:limit=
+  and 320 KiB more (=wire-limit=): without it a chunk extension or a gzip stream of
+  empty blocks goes on until the deadline. Twelve is the most an honest body needs,
+  an octet deflated and flushed alone (7) in a chunk of its own (5); plain, it is 6.
+  The 320 KiB are curl's own cap on heads (300), the trailers and the ends of the
+  formats. It is counted in curl's debug callback, so =CURLOPT_VERBOSE= is always
+  on. What TLS itself uses, and records without data, are not counted: only the
+  deadline bounds them.
+- With =:early-size-check? t= curl holds the compressed size to =:limit= as well. A
+  body within the limit that is larger compressed than not is then refused: it is so
+  for any that does not compress and is within a few octets of the limit
+  (=wire-octets=).
+- The body is kept in segments and joined at the end, so memory grows by about twice
+  its size (=plain-limit=).
 - After a =:tls-failure= or =:connect-failure= the address is =NIL=: curl
   reports an address only once the connection, TLS included, is made. The
   trace still has the =Trying ADDRESS:PORT= line.
@@ -109,13 +169,60 @@ Things to know:
   that exits for =sb-ext:timeout=, =sb-sys:deadline-timeout= or a =warning=
   signalled in it unwinds through C, and each time leaks two descriptors and about
   35 KB. Do not wait in it, and do not set a deadline around it.
-- =SSL_CERT_FILE= and =SSL_CERT_DIR= are removed from the environment as the
-  binding is loaded: Guix's libcurl would use them in place of =:ca-file=.
+- curl is initialized by the first hop of a process (=ensure-global-init!=), not as
+  the binding is loaded, which in a built executable is at build time. A saved core
+  forgets that it was done, and SBCL opens =libcurl.so.4= again, by that name and so
+  through the running process's library path, before any Lisp code runs
+  (=saved-core=). A program should call =ensure-global-init!= itself while it has one
+  thread: it changes the environment.
+- =CURLOPT_PROTOCOLS= is what refuses every scheme but http and https, as the target
+  of a redirect too. =CURLOPT_REDIR_PROTOCOLS= is belt and braces: it decides only
+  when a caller both turns following on and opens the other (=schemes=).
+- curl's reading of a URL is the one that counts, and not every parser shares it:
+  =http://good.test\@evil.test/= names evil.test (and is refused, as userinfo);
+  =http:/good.test/=, =http:///good.test/= and =good.test/= all reach good.test;
+  =http://good%2etest/= is good.test; =http://0x7f.1/= is 127.0.0.1. The host that
+  the caller checks must come from the same reading, or such URLs must be refused
+  first (=url-and-netrc=).
+- No credentials are sent: a URL with any is refused, and =.netrc= is not read.
+  =.curlrc= is a file of curl's command; the library does not know it.
+
+* The environment
+
+What curl 8.20.0 and GnuTLS 3.8.13 of this container can read. =trust-env= records
+every name asked for from =curl_global_init= to the end of a TLS hop: with the hop's
+options those are the first three. The others were found as strings in the
+libraries.
+
+| variable                                     | read by, and when                                  | what the hop does |
+|----------------------------------------------+----------------------------------------------------+-------------------|
+| =SSL_CERT_FILE=, =SSL_CERT_DIR=              | Guix's curl, in =curl_global_init=; used in place of =:ca-file= | removed first     |
+| =SSLKEYLOGFILE=                              | curl and GnuTLS; the keys of every connection go to that file | removed first     |
+| =http_proxy=, =https_proxy=, =HTTPS_PROXY=, =ALL_PROXY=, =NO_PROXY= and so on | curl, for a transfer | not asked for: =CURLOPT_PROXY= is empty and =CURLOPT_NOPROXY= is =*= (case 10) |
+| =HOME=                                       | curl, to find =.netrc=                             | not asked for: =CURLOPT_NETRC= is 0 |
+| =CURL_SSL_BACKEND=                           | curl, when it has several TLS libraries            | nothing: this one has one, and did not ask |
+| =CURL_CA_BUNDLE=, =CURL_HOME=                | curl's command, not the library                    | nothing           |
+| =GNUTLS_SYSTEM_PRIORITY_FILE=, =GNUTLS_SYSTEM_PRIORITY_FAIL_ON_INVALID= | GnuTLS, as it is loaded; the file can disable protocols and algorithms | nothing: it is loaded before any Lisp runs, so the process must be started without them |
+| =GNUTLS_DEBUG_LEVEL=                         | the same; prints the TLS library's log to standard error | the same    |
+| =GNUTLS_CPUID_OVERRIDE=, =GNUTLS_NO_IMPLICIT_INIT=, =GNUTLS_NO_EXPLICIT_INIT=, =NETTLE_FAT_OVERRIDE=, =NETTLE_FAT_VERBOSE= | GnuTLS and nettle, as they are loaded | the same |
+| =P11_KIT_*=, =KRB5_*=, =GSS_MECH_CONFIG=, =XDG_*=, =LC_ALL=, =LANG= | p11-kit, Kerberos, libunistring | nothing: not asked for in a hop |
+| =LD_LIBRARY_PATH=, =LD_PRELOAD=              | the dynamic linker                                 | nothing: whoever sets them chooses the library |
+
+With =:ca-file NIL= this curl trusts nobody ("no trust anchors configured"): Guix
+builds it without a bundle and means =SSL_CERT_FILE= to name one, which the binding
+removes. Every https hop then fails. Always give =:ca-file=.
+
+* Writing a transfer of your own
+
+=*tweak*= is a function called on the handle when the hop has set all its options:
+bind it to take one option away from the real hop.
 
 For a probe that needs another transfer than this one, =binding.lisp= has
 =easy-init!=, =set-option!=, =perform!=, =easy-cleanup!= and =slist-of-one=, and
 for the other way =multi-init!=, =multi-add!=, =multi-perform!=, =multi-poll!=,
 =multi-finished-code=, =multi-remove!= and =multi-cleanup!=.
+=probes/slots-common-child.lisp= has =hook-symbol!=, which makes a loaded C library
+call a Lisp function in place of one it imports.
 
 * Servers
 
@@ -128,11 +235,14 @@ list of lines it logged.
                  `((:await-request)
                    (:send ,(http-head "HTTP/1.1 200 OK" "Content-Length: 5"))
                    (:send "hello"))
-                 :address "127.0.0.2"))     ; any 127.x.y.z; also :port N
+                 :address "127.0.0.2"))     ; any 127.x.y.z, or "::1"; also :port N
   (fetch-one-hop "http://site.test/" (server-address s) (server-port s))
   (server-connections s)                    ; how many it accepted
   (server-lines s "REQUEST"))               ; also ACCEPT HEADER GONE DONE
 #+end_src
+
+A server that died before it was stopped is reported: =A SERVER HAD DIED=, with the
+end of its log.
 
 Every connection runs the steps from the start, on its own thread, and is then
 closed:
@@ -149,6 +259,7 @@ closed:
 (let* ((authority (make-authority!))               ; (make-authority! "other") for a second
        (certificate (issue-certificate! authority "site.test"))) ; :san "IP:127.0.0.2" to replace the name
   (with-server (s (start-tls-server! certificate :mode :silent)) ...)  ; handshake, then nothing
+  (tls-server-send! s "text")                                          ; but what you have it say
   (with-server (s (start-tls-server! certificate :mode :www)) ...)     ; answers every request
   (write-octets-file! "page" (http-head "HTTP/1.1 200 OK") "hello")    ; the whole response
   (with-server (s (start-tls-server! certificate :mode :files          ; answers GET /page with it

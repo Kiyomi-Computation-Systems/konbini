@@ -1,13 +1,26 @@
 $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/drakma-silent-tls.lisp
 
+; file: <checkout>/spikes/fetch-client/probes/drakma-common-child.lisp
+; in: DEFUN OBSERVE-VERSIONS
+;     (FETCH-CLIENT::OBSERVE-TLS-LIBRARIES)
+; 
+; caught STYLE-WARNING:
+;   undefined function: FETCH-CLIENT::OBSERVE-TLS-LIBRARIES
+; 
+; compilation unit finished
+;   Undefined function:
+;     OBSERVE-TLS-LIBRARIES
+;   caught 1 STYLE-WARNING condition
+
 == versions
    directories added to the registry: ("drakma-2.0.10" "puri-20260406-4bbab89"
                                        "chipz-20261226-4e2d5f7")
    cl+ssl, usocket: ("cl-plus-ssl-20261219-7e2df33" "usocket-0.9.0")
-   OpenSSL: "OpenSSL 3.5.7 9 Jun 2026"
+   TLS libraries: Drakma's, and curl's: ("OpenSSL 3.5.7 9 Jun 2026"
+                                         "GnuTLS/3.8.13")
 
 == an answering peer, as a control
-   outcome: (:STATUS 200 :OCTETS 5567 :URI "https://site.test:35797/")
+   outcome: (:STATUS 200 :OCTETS 5589 :URI "https://site.test:45587/")
 
 == Drakma's only limit: :connection-timeout 2
    the peer read the request, so the handshake was complete: T
@@ -29,15 +42,15 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == :connection-timeout 2 with cl+ssl:*default-unwrap-stream-p* NIL
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("2.042" "2.016" "2.017" "2.011" "2.008")
+   seconds of each attempt: ("2.048" "2.013" "2.015" "2.013" "2.013")
    how the first one ended: (:ERROR CL+SSL::SSL-ERROR-SSL :TEXT
-                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X7E0CA800D040) (SSL_get_error: 1). ERR_print_errors(): C06632CE0C7E0000:error:40000044:lib(128)::reason(68):cl+ssl/src/bio.lisp:0:Unexpected serious-condition IO-TIMEOUT in the Lisp BIO: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:38716, peer: 127.0.0.2:32961\" {12020A0763}>. "
+                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X77E3EC00CE40) (SSL_get_error: 1). ERR_print_errors(): C0D6950BE4770000:error:40000044:lib(128)::reason(68):cl+ssl/src/bio.lisp:0:Unexpected serious-condition IO-TIMEOUT in the Lisp BIO: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:34658, peer: 127.0.0.2:34979\" {1203410763}>. "
                              :IS-AN-ERROR? T)
    ended within a second of the limit every time: T
 
 == sb-sys:with-deadline of 2 s around the call
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("2.002" "2.009" "2.010" "2.010" "2.002")
+   seconds of each attempt: ("2.002" "2.010" "2.010" "2.010" "2.009")
    how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
                              "A deadline was reached after 2 seconds."
                              :IS-AN-ERROR? NIL)
@@ -45,7 +58,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == sb-sys:with-deadline of 5 s around the call
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("5.005" "5.009" "5.004" "5.005" "5.005")
+   seconds of each attempt: ("5.024" "5.024" "5.024" "5.025" "5.025")
    how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
                              "A deadline was reached after 5 seconds."
                              :IS-AN-ERROR? NIL)
@@ -53,7 +66,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == sb-ext:with-timeout of 2 s around the call
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("2.001" "2.001" "2.001" "2.001" "2.001")
+   seconds of each attempt: ("2.001" "2.001" "2.001" "2.001" "2.000")
    how the first one ended: (:ERROR SB-EXT:TIMEOUT :TEXT
                              "Timeout occurred after 2 seconds." :IS-AN-ERROR?
                              NIL)
@@ -67,13 +80,28 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                              NIL)
    ended within a second of the limit every time: T
 
+== :connection-timeout 2 with *default-unwrap-stream-p* NIL, a dripping peer
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("still blocked after 30 s")
+   how the first one ended: NIL
+   ended within a second of the limit every time: NIL
+
+== sb-sys:with-deadline of 5 s around the call, a dripping peer
+   the peer read the request, so the handshake was complete: T
+   seconds of each attempt: ("5.002")
+   how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
+                             "A deadline was reached after 5 seconds."
+                             :IS-AN-ERROR? NIL)
+   ended within a second of the limit every time: T
+
 == the threads and the descriptors
    threads still blocked: ("Drakma's only limit: :connection-timeout 2"
                            "Drakma's only limit: :connection-timeout 5"
-                           "a read timeout of 2 s on a socket the caller made (way B)")
-   descriptors before, and now with the blocked ones open: (13 16)
-   blocked threads that ended once their peer was killed: 3
+                           "a read timeout of 2 s on a socket the caller made (way B)"
+                           ":connection-timeout 2 with *default-unwrap-stream-p* NIL, a dripping peer")
+   descriptors before, and now with the blocked ones open: (15 19)
+   blocked threads that ended once their peer was killed: 4
 
 == conclusion
-   drakma case 3: "pass: one check holds; the caller's with-deadline ends it, Drakma's own limits: none does"
+   drakma case 3: "pass: one check holds; the caller's with-deadline ends it; Drakma's own :connection-timeout as it comes: does not; the lane \":connection-timeout 2 with cl+ssl:*default-unwrap-stream-p* NIL\": does, 5 times of 5, but it bounds each read and not the hop: with a dripping peer that lane was still blocked after 30 s, with-deadline ended it in time; Drakma ran on OpenSSL, curl on GnuTLS"
 [exit status 0]

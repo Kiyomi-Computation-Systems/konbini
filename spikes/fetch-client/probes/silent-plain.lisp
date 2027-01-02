@@ -69,8 +69,8 @@
 (defun sequential-runs! (label scheme server deadline)
   "Five hops on this thread, one after another."
   (let* ((label (format nil "~A, deadline ~D s" label deadline))
-         (kept? t)
-         (judged
+         ;; One list for each run: what JUDGE returns, and whether it kept its resources.
+         (runs
            (mapcar (lambda (number)
                      (let* ((before (resources))
                             (result (hop scheme (server-address server) (server-port server)
@@ -79,12 +79,11 @@
                        (when (= 1 number)
                          (observe-outcome (first result))
                          (observe "curl's trace" (failure-trace* (first result))))
-                       (unless (equal before after)
-                         (setf kept? nil))
                        (observe "descriptors and threads, before and after" (list before after))
-                       (judge (format nil "~A, run ~D" label number) deadline result)))
+                       (list (judge (format nil "~A, run ~D" label number) deadline result)
+                             (equal before after))))
                    (alexandria:iota *runs* :start 1))))
-    (summary label judged kept?)))
+    (summary label (mapcar #'first runs) (every #'second runs))))
 
 (defun concurrent-runs! (variants)
   "Each variant, a (label server), five times, all at once."

@@ -13,13 +13,14 @@
 
 ;;; A directory of this process's own, deleted when it exits
 
-(defvar *scratch* nil)
-
 (defun scratch-directory ()
   "This probe's own empty directory, under out/tmp/. Made at the first call and
-deleted when the process exits."
+deleted when the process exits. SPIKE_SCRATCH, which the runner sets, is a
+directory under out/tmp/ that the runner deletes even when the probe was killed."
   (or *scratch*
-      (let ((parent (merge-pathnames "out/tmp/" *spike-directory*)))
+      (let ((parent (uiop:ensure-directory-pathname
+                     (or (uiop:getenv "SPIKE_SCRATCH")
+                         (merge-pathnames "out/tmp/" *spike-directory*)))))
         (ensure-directories-exist parent)
         (setf *scratch* (uiop:ensure-directory-pathname
                          (sb-posix:mkdtemp (namestring (merge-pathnames "probe-XXXXXX" parent))))))))
@@ -53,8 +54,12 @@ deleted when the process exits."
 
 (defun stop-server! (server)
   "Stop SERVER and wait until it is gone. Every server ends when its standard
-input does; one that does not within two seconds is killed."
+input does; one that does not within two seconds is killed. One that is gone
+already died, and what it said last is printed: the probe's results are in doubt."
   (let ((process (server-process server)))
+    (unless (sb-ext:process-alive-p process)
+      (let ((lines (server-log server)))
+        (observe "A SERVER HAD DIED; the last lines of its log" (last lines 20))))
     (close (sb-ext:process-input process) :abort t)
     (unless (wait-until (lambda () (not (sb-ext:process-alive-p process))) :timeout 2)
       (sb-ext:process-kill process 9))
@@ -196,6 +201,16 @@ more arguments for s_server. It serves one connection at a time."
                         ,@extra)
                  address "ACCEPT "
                  :directory (and directory (namestring directory))))
+
+(defun tls-server-send! (server &rest texts)
+  "Send TEXTS to the client of SERVER, a TLS server whose mode is :SILENT: what its
+standard input gets, `openssl s_server' passes on, each text at once. No text may
+begin with a letter it takes for a command, such as Q."
+  (with-open-file (stream (make-pathname :type "fifo" :defaults (server-log-file server))
+                          :direction :output :if-exists :append :external-format :latin-1)
+    (dolist (text texts)
+      (write-string text stream)
+      (finish-output stream))))
 
 ;;; Files to serve
 

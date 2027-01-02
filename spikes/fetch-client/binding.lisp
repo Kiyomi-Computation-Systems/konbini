@@ -39,19 +39,45 @@ and MULTI-FINISHED-CODE reads."))
   "As CHECK-CODE, for a CURLMcode, which numbers its failures differently."
   (if (zerop code) code (curl-error! operation code (multi-strerror code))))
 
-;;; Global state. curl_global_init must run once before any other thread uses
-;;; the library, so it runs here, as the binding is loaded.
+;;; Global state. curl_global_init must run once before the library is used. It
+;;; runs at the first hop and not as this file is loaded: in a built executable
+;;; the load happens at build time, in another process and another environment.
 ;;;
-;;; Guix patches its libcurl (curl-use-ssl-cert-env.patch): curl_global_init
-;;; reads SSL_CERT_FILE and SSL_CERT_DIR, and every transfer then uses them IN
-;;; PLACE OF the CURLOPT_CAINFO and CURLOPT_CAPATH the program set. The
-;;; container sets both variables. So they are removed first; an unpatched
-;;; libcurl does not read them.
+;;; Three variables are removed first, because curl_global_init reads them:
+;;;
+;;; - SSL_CERT_FILE and SSL_CERT_DIR. Guix patches its libcurl
+;;;   (curl-use-ssl-cert-env.patch), and every transfer then uses them IN PLACE OF
+;;;   the CURLOPT_CAINFO and CURLOPT_CAPATH the program set. The container sets
+;;;   both. An unpatched libcurl does not read them.
+;;; - SSLKEYLOGFILE. The keys of every TLS connection would be written to the file
+;;;   it names.
+;;;
+;;; The lock makes the first call safe from any thread of ours. It cannot make
+;;; unsetenv safe against a getenv of a library on another thread, so a program
+;;; should call ENSURE-GLOBAL-INIT! while it starts, before it has threads.
 
 (cffi:defcfun ("curl_global_init" %global-init) :int (flags :long))
 (defconstant +global-all+ 3)
-(mapc #'sb-posix:unsetenv '("SSL_CERT_FILE" "SSL_CERT_DIR"))
-(check-code "curl_global_init" (%global-init +global-all+))
+
+(defparameter *unwanted-variables* '("SSL_CERT_FILE" "SSL_CERT_DIR" "SSLKEYLOGFILE"))
+
+(defvar *global-lock* (sb-thread:make-mutex :name "curl_global_init"))
+(defvar *global-ready?* nil "True once this process has initialized curl.")
+
+(defun ensure-global-init! ()
+  "Remove *UNWANTED-VARIABLES* and call curl_global_init, once in a process."
+  (unless *global-ready?*
+    (sb-thread:with-mutex (*global-lock*)
+      (unless *global-ready?*
+        (mapc #'sb-posix:unsetenv *unwanted-variables*)
+        (check-code "curl_global_init" (%global-init +global-all+))
+        (setf *global-ready?* t)))))
+
+(defun forget-global-init! ()
+  (setf *global-ready?* nil))
+
+;;; A saved core starts as a new process, whose curl nobody has initialized.
+(pushnew 'forget-global-init! sb-ext:*save-hooks*)
 
 ;;; Versions
 
@@ -82,15 +108,23 @@ and MULTI-FINISHED-CODE reads."))
 
 ;;; String lists
 
-(cffi:defcfun ("curl_slist_append" %slist-append) :pointer (list :pointer) (text :string))
+(cffi:defcfun ("curl_slist_append" %slist-append) :pointer
+  (list :pointer) (text (:string :encoding :latin-1)))
 (cffi:defcfun ("curl_slist_free_all" slist-free-all!) :void (list :pointer))
 
+(defun slist-of (texts)
+  "A new curl_slist that holds TEXTS, at least one. The caller frees it, after the
+handle."
+  (reduce (lambda (list text)
+            (let ((longer (%slist-append list text)))
+              (when (cffi:null-pointer-p longer)
+                (slist-free-all! list)
+                (curl-error! "curl_slist_append" 27))
+              longer))
+          texts :initial-value (cffi:null-pointer)))
+
 (defun slist-of-one (text)
-  "A new curl_slist that holds TEXT. The caller frees it, after the handle."
-  (let ((list (%slist-append (cffi:null-pointer) text)))
-    (if (cffi:null-pointer-p list)
-        (curl-error! "curl_slist_append" 27)
-        list)))
+  (slist-of (list text)))
 
 ;;; Easy handles
 
@@ -101,6 +135,7 @@ and MULTI-FINISHED-CODE reads."))
   (handle :pointer))
 
 (defun easy-init! ()
+  (ensure-global-init!)                 ; curl_easy_init would do it unprepared
   (let ((handle (%easy-init)))
     (if (cffi:null-pointer-p handle)
         (curl-error! "curl_easy_init" 2)
@@ -129,6 +164,7 @@ and MULTI-FINISHED-CODE reads."))
 (defconstant +message-done+ 1)
 
 (defun multi-init! ()
+  (ensure-global-init!)
   (let ((multi (%multi-init)))
     (if (cffi:null-pointer-p multi)
         (curl-error! "curl_multi_init" 3 (multi-strerror 3))
@@ -202,6 +238,8 @@ MILLISECONDS have passed."
    :resolve '(:pointer 10203)
    :transfer-info-function '(:pointer 20219)
    :connect-to '(:pointer 10243)
+   :disallow-userinfo '(:long 278)
+   :pre-request-function '(:pointer 20312)
    :protocols '(:string 10318)
    :redirect-protocols '(:string 10319))
   "Option name -> (class number).")
@@ -251,12 +289,17 @@ copies, or NIL for a null pointer. Signals CURL-ERROR when curl refuses it."
 
 ;;; Octets
 
+(defun copy-octets-into! (octets start pointer count)
+  "Copy the COUNT octets at POINTER into the vector OCTETS, from START."
+  (assert (<= 0 start (+ start count) (length octets)))
+  (cffi:with-pointer-to-vector-data (target octets)
+    (cffi:foreign-funcall "memcpy" :pointer (cffi:inc-pointer target start)
+                                   :pointer pointer :size count :pointer))
+  octets)
+
 (defun copy-octets (pointer count)
   "A fresh octet vector of the COUNT octets at POINTER."
-  (let ((octets (make-array count :element-type '(unsigned-byte 8))))
-    (cffi:with-pointer-to-vector-data (target octets)
-      (cffi:foreign-funcall "memcpy" :pointer target :pointer pointer :size count :pointer))
-    octets))
+  (copy-octets-into! (make-array count :element-type '(unsigned-byte 8)) 0 pointer count))
 
 (defun octets-to-text (octets)
   "OCTETS as Latin-1, which maps every octet to one character."
@@ -267,13 +310,23 @@ copies, or NIL for a null pointer. Signals CURL-ERROR when curl refuses it."
 
 ;;; Addresses
 
-(defun numeric-address-family (address)
-  "4 or 6 when ADDRESS is a numeric address in the strict form inet_pton
-takes, or NIL. Nothing is ever looked up."
+(defun parse-address (address)
+  "What ADDRESS says: a list of 4 or 6 and its octets, or NIL when it is not a
+numeric address in the strict form inet_pton takes. Nothing is ever looked up."
   (cffi:with-foreign-object (result :uint8 16)
-    (flet ((parses? (family)
-             (= 1 (cffi:foreign-funcall "inet_pton" :int family :string address
-                                                    :pointer result :int))))
-      (cond ((find #\Nul address) nil)
-            ((parses? 2) 4)
-            ((parses? 10) 6)))))
+    (flet ((parsed (family version count)
+             (and (= 1 (cffi:foreign-funcall "inet_pton" :int family :string address
+                                                         :pointer result :int))
+                  (cons version (coerce (copy-octets result count) 'list)))))
+      (and (not (find #\Nul address))
+           (or (parsed 2 4 4) (parsed 10 6 16))))))
+
+(defun numeric-address-family (address)
+  "4 or 6 when ADDRESS is a numeric address, or NIL."
+  (first (parse-address address)))
+
+(defun same-address? (one other)
+  "True when two texts are the same numeric address, however they are written. An
+IPv4 address and the IPv6 address that maps it are two."
+  (let ((parsed (parse-address one)))
+    (and parsed (equal parsed (parse-address other)))))

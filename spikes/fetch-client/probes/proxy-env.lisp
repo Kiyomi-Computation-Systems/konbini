@@ -1,11 +1,11 @@
 ;;;; Case 10: proxy variables. http_proxy, https_proxy, HTTP_PROXY,
 ;;;; HTTPS_PROXY, ALL_PROXY, all_proxy and NO_PROXY are set in this process's
-;;;; environment, before curl is initialised and again before each hop. Passes
+;;;; environment, before curl is initialized and again before each hop. Passes
 ;;;; when every hop goes to the chosen address and the "proxy" sees nothing,
 ;;;; for http and for https.
 ;;;;
-;;;; common.lisp has already initialised curl, so the probe sets the variables
-;;;; and then cleans curl up and initialises it again.
+;;;; The binding initializes curl at the first hop, so the probe only has to set the
+;;;; variables before it.
 ;;;;
 ;;;; SPIKE_BREAK=no-proxy-options sets CURLOPT_PROXY and CURLOPT_NOPROXY back to
 ;;;; NULL after the hop's own options, which is the hop without them: curl then
@@ -81,8 +81,7 @@ the recording proxy."
                         :address "127.0.0.4"))
   (let ((proxy (format nil "http://127.0.0.4:~D" (server-port recorder))))
     (set-proxy-variables! proxy)
-    (cffi:foreign-funcall "curl_global_cleanup" :void)
-    (check-code "curl_global_init" (%global-init +global-all+))
+    (observe "curl is initialized already" *global-ready?*)
     (observe "C getenv before the hops"
              (mapcar (lambda (name)
                        (list name (cffi:foreign-funcall "getenv" :string name :string)))

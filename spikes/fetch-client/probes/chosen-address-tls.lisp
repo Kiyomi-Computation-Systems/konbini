@@ -28,13 +28,13 @@
   "The hop's own options with OPTION set to 0."
   (let ((connect-to (slist-of-one (connect-to-entry address port)))
         (handle (easy-init!))
-        (*hop* (make-hop :limit 65536)))
+        (*hop* (make-hop :limit 65536 :trace? t)))
     (cffi:with-foreign-object (error-buffer :char 256)
       (setf (cffi:mem-aref error-buffer :char 0) 0)
       (unwind-protect
            (progn
              (set-transport-options! handle url connect-to error-buffer
-                                     :limit 65536 :deadline 5 :ca-file ca-file :trace? t)
+                                     :limit 65536 :deadline 5 :ca-file ca-file)
              (set-option! handle option 0)
              (outcome *hop* handle (perform! handle) error-buffer))
         (easy-cleanup! handle)

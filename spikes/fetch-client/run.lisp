@@ -7,12 +7,14 @@
 ;;;; saved to out/<probe>.<machine>.txt as it is printed. RESULT.org quotes
 ;;;; those files. The run ends with a table of all fourteen cases and a list of
 ;;;; the probes that did not end well, and it fails unless every case passed and
-;;;; that list is empty. Set PROBE to run one probe and see
+;;;; that list is empty. A case may have verdicts from several probes: it passes
+;;;; only when every probe named for it below gave one and all of them pass. Set PROBE to run one probe and see
 ;;;; its output directly, saving nothing:
 ;;;;
 ;;;;   spikes/fetch-client/env sh -c 'PROBE=close-delimited make spike NAME=fetch-client'
 
 (require "asdf")
+(require "sb-posix")
 ;;; CFFI is for the probes: compiled here, its compiler output stays out of theirs.
 (mapc #'asdf:load-system '("serapeum" "cffi"))
 
@@ -21,13 +23,23 @@
                       (uiop:pathname-parent-directory-pathname *here*)))
 
 (defparameter *cases*
-  '((1 . "chosen address") (2 . "chosen address with TLS") (3 . "silent TLS peer")
-    (4 . "silent or dripping peer") (5 . "body delimited by close")
-    (6 . "compressed bomb") (7 . "plain body past the limit") (8 . "redirect")
-    (9 . "refused schemes") (10 . "proxy variables") (11 . "cancellation")
-    (12 . "condition in a callback") (13 . "two workers, 1,000 requests each")
-    (14 . "version report"))
-  "The cases of QUESTION.org. Nothing takes one off this list.")
+  '((1 "chosen address" "chosen-address" "url-and-netrc")
+    (2 "chosen address with TLS" "chosen-address-tls" "trust-env")
+    (3 "silent TLS peer" "silent-tls")
+    (4 "silent or dripping peer" "silent-plain")
+    (5 "body delimited by close" "close-delimited")
+    (6 "compressed bomb" "gzip-bomb")
+    (7 "plain body past the limit" "plain-limit" "trailers" "wire-octets")
+    (8 "redirect" "redirect")
+    (9 "refused schemes" "schemes")
+    (10 "proxy variables" "proxy-env")
+    (11 "cancellation" "cancel")
+    (12 "condition in a callback" "callback-condition" "callback-unwind")
+    (13 "two workers, 1,000 requests each" "two-workers")
+    (14 "version report" "version"))
+  "The cases of QUESTION.org: the number, the title, and the probes that must each
+give a verdict on it, so that one that stops early and quietly is noticed. Nothing
+takes a case off this list. A probe not named here may give a verdict too.")
 
 ;;; Every file in probes/ is a probe, so a builder adds one file and edits
 ;;; none. The exceptions: common.lisp, and <name>-child.lisp, which a probe
@@ -38,6 +50,22 @@
                    (mapcar #'pathname-name
                            (directory (merge-pathnames "probes/*.lisp" *here*))))
         #'string<))
+
+;;; Scratch files, throwaway private keys among them, live under out/tmp/. A probe
+;;; deletes its own; those of one that was killed go with the directory the runner
+;;; made for the run. A whole run also starts from nothing. One probe alone leaves
+;;; the rest of out/tmp/ be: another may be running.
+(defparameter *all-scratch* (merge-pathnames "out/tmp/" *here*))
+
+(defun delete-scratch! (directory)
+  (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))
+
+(defun make-run-scratch! ()
+  "A directory for the probes of this run, which they find in SPIKE_SCRATCH."
+  (ensure-directories-exist *all-scratch*)
+  (let ((directory (sb-posix:mkdtemp (namestring (merge-pathnames "run-XXXXXX" *all-scratch*)))))
+    (sb-posix:setenv "SPIKE_SCRATCH" directory 1)
+    (uiop:ensure-directory-pathname directory)))
 
 ;;; A probe that hangs is a result too. Each probe gets this long, and its
 ;;; output goes to the file as it is printed, so what it said before it hung
@@ -114,10 +142,12 @@ home directory, and the repository is public."
         (finish-output)
         (make-probe-run :probe probe :status status :verdicts verdicts)))))
 
-(defun case-status (verdicts)
-  (cond ((null verdicts) :no-verdict)
-        ((every #'verdict-passed? verdicts) :pass)
-        (t :fail)))
+(defun case-status (verdicts required)
+  "REQUIRED are the probes that must have given one of VERDICTS."
+  (cond ((notevery #'verdict-passed? verdicts) :fail)
+        ((set-difference required (mapcar #'verdict-probe verdicts) :test #'string=)
+         :no-verdict)
+        (t :pass)))
 
 (defun cases-without-verdict (statuses)
   "The numbers of the cases whose status is :NO-VERDICT."
@@ -128,16 +158,20 @@ home directory, and the repository is public."
   "The table, and the count of cases that did not pass."
   (let ((statuses
           (mapcar (lambda (entry)
-                    (destructuring-bind (number . title) entry
+                    (destructuring-bind (number title . required) entry
                       (let* ((own (remove number verdicts :key #'verdict-number :test-not #'eql))
-                             (status (case-status own)))
-                        (format t "~&| ~2D | ~32A | ~10A |~{ ~A~^;~} |~%" number title
+                             (status (case-status own required))
+                             (silent (set-difference required (mapcar #'verdict-probe own)
+                                                     :test #'string=)))
+                        (format t "~&| ~2D | ~32A | ~10A |~{ ~A~^;~}~@[ nothing from ~{~A~^, ~}~] |~%"
+                                number title
                                 (ecase status
                                   (:pass "pass") (:fail "FAIL") (:no-verdict "NO VERDICT"))
                                 (mapcar (lambda (verdict)
                                           (format nil "~A: ~:[FAILED: ~;~]~A" (verdict-probe verdict)
                                                   (verdict-passed? verdict) (verdict-why verdict)))
-                                        own))
+                                        own)
+                                silent)
                         status)))
                   *cases*)))
     (format t "~&~D pass, ~D fail, ~D without a verdict~@[: cases ~{~D~^, ~}~]~%"
@@ -158,11 +192,18 @@ home directory, and the repository is public."
 
 (let ((one (uiop:getenv "PROBE")))
   (if (and one (string/= one ""))
-      (uiop:quit
-       (nth-value 2 (uiop:run-program (probe-command one)
-                                      :output :interactive :error-output :interactive
-                                      :ignore-error-status t :input nil)))
-      (let ((runs (mapcar #'run-probe *probes*)))
+      (let ((scratch (make-run-scratch!)))
+        (uiop:quit
+         (unwind-protect
+              (nth-value 2 (uiop:run-program (probe-command one)
+                                             :output :interactive :error-output :interactive
+                                             :ignore-error-status t :input nil))
+           (delete-scratch! scratch))))
+      (let ((runs (progn
+                    (delete-scratch! *all-scratch*)
+                    (make-run-scratch!)
+                    (unwind-protect (mapcar #'run-probe *probes*)
+                      (delete-scratch! *all-scratch*)))))
         (format t "~&~%| case | what | verdict | why |~%")
         (let ((not-passed (print-table (alexandria:mappend #'probe-run-verdicts runs)))
               (bad (print-bad-endings runs)))
