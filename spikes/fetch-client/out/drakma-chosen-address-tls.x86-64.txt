@@ -20,16 +20,16 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                          "GnuTLS/3.8.13")
 
 == a certificate for the name
-   way A, :real-host: (:STATUS 200 :OCTETS 5589 :URI "https://site.test:41689/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5591 :URI "https://site.test:32891/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5589 :CONNECTED-TO
-                                    "127.0.0.2:41689")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5591 :CONNECTED-TO
+                                    "127.0.0.2:32891")
 
 == the right certificate only for a client that sends the name site.test
-   way A, :real-host: (:STATUS 200 :OCTETS 5876 :URI "https://site.test:43607/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5880 :URI "https://site.test:39107/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5876 :CONNECTED-TO
-                                    "127.0.0.2:43607")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5880 :CONNECTED-TO
+                                    "127.0.0.2:39107")
 
 == a certificate for other.test
    way A, :real-host: (:ERROR CL+SSL::UNABLE-TO-MATCH-COMMON-NAME :TEXT
@@ -61,20 +61,20 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                     :IS-AN-ERROR? T)
 
 == common name site.test, alternative name other.test
-   way A, :real-host: (:STATUS 200 :OCTETS 5593 :URI "https://site.test:44807/")
+   way A, :real-host: (:STATUS 200 :OCTETS 5595 :URI "https://site.test:43969/")
      the resolver was asked: ("127.0.0.2")
-   way B, the caller's own stream: (:STATUS 200 :OCTETS 5593 :CONNECTED-TO
-                                    "127.0.0.2:44807")
+   way B, the caller's own stream: (:STATUS 200 :OCTETS 5595 :CONNECTED-TO
+                                    "127.0.0.2:43969")
    libcurl against the same certificate: (:TLS-FAILURE
                                           "SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
    both ways accepted the common name although there is an alternative name: (T
                                                                               T)
 
 == Drakma's default, :verify not given
-   a certificate from a stranger: (:STATUS 200 :OCTETS 5599 :URI
-                                   "https://site.test:37051/")
-   a certificate for other.test: (:STATUS 200 :OCTETS 5591 :URI
-                                  "https://site.test:41299/")
+   a certificate from a stranger: (:STATUS 200 :OCTETS 5601 :URI
+                                   "https://site.test:38503/")
+   a certificate for other.test: (:STATUS 200 :OCTETS 5593 :URI
+                                  "https://site.test:33811/")
 
 == conclusion
    drakma case 2: "pass: five checks hold; :verify :required must be given, the default checks nothing; a certificate whose alternative name is another host and whose common name is this one was ACCEPTED by Drakma (cl+ssl falls back to the common name) and refused by libcurl; Drakma ran on OpenSSL, curl on GnuTLS"

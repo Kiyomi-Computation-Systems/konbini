@@ -23,6 +23,12 @@ spikes/fetch-client/env make spike NAME=fetch-client                            
 spikes/fetch-client/env sh -c 'PROBE=close-delimited make spike NAME=fetch-client'    one probe, printed, not saved
 #+end_example
 
+=SPIKE_CLIENT= names the client: =curl= when it is not set, =drakma= or =dexador=.
+Both forms take it (=... env sh -c 'SPIKE_CLIENT=drakma make spike NAME=fetch-client'=),
+=probes/common.lisp= reads it and loads =drakma-hop.lisp= or =dexador-hop.lisp= over
+=hop.lisp=, and a full run saves to =out/<client>/=. =COMPARISON.org= says how to restore
+the two libraries and what came of it. A =lisp-= probe is for those two only.
+
 The full run saves =out/<probe>.<machine>.txt= for each probe and fails unless
 all fourteen cases pass and every probe exits with 0; under the table it names
 those that did not, whatever verdicts they printed. A probe gets 180 seconds. A

@@ -1,0 +1,122 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/url-and-netrc.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+
+== URLs that two parsers may read in two ways
+   http://good.test/: (200 :HOST "good.test")
+   http://good.test\@evil.test/: (:REFUSED-USERINFO
+                                  "the URL holds a user name or a password")
+   http://good.test#@evil.test/: (200 :HOST "good.test")
+   http://good.test?@evil.test/: (200 :HOST "good.test")
+   http://good.test/@evil.test/: (200 :HOST "good.test")
+   http://good.test;@evil.test/: (:REFUSED-USERINFO
+                                  "the URL holds a user name or a password")
+   http://good.test%40evil.test/: (:REFUSED-URL
+                                   "the host is not one that every parser reads alike")
+   http://good.test%2f.evil.test/: (:REFUSED-URL
+                                    "the host is not one that every parser reads alike")
+   http://good.test%00.evil.test/: (:REFUSED-URL
+                                    "the host is not one that every parser reads alike")
+   http://good%2etest/: (:REFUSED-URL
+                         "the host is not one that every parser reads alike")
+   http://good.test;evil.test/: (:REFUSED-URL
+                                 "the host is not one that every parser reads alike")
+   http://good.test,evil.test/: (:REFUSED-URL
+                                 "the host is not one that every parser reads alike")
+   http://good.test evil.test/: (:REFUSED-URL
+                                 "a space, a control character or one past ASCII")
+   http://good.testevil.test/ (with a tab): (:REFUSED-URL
+                                             "a space, a control character or one past ASCII")
+   http://good.test:80:81/: (:REFUSED-URL
+                             "Parse error:illegal URI: \"http://good.test:80:81/\" [12]")
+   http://good.test:/: (200 :HOST "good.test")
+   http://good.test:0/: (:REFUSED-URL "port is not a positive integer: 0.")
+   http://good.test:99999/: (:REFUSED-URL
+                             "the host is not one that every parser reads alike")
+   http://good.test:+81/: (:REFUSED-URL
+                           "the host is not one that every parser reads alike")
+   http:/good.test/: (:REFUSED-URL
+                      "the host is not one that every parser reads alike")
+   http:///good.test/: (:REFUSED-URL
+                        "Parse error:illegal URI: \"http:///good.test/\" [4]")
+   http:////good.test/: (:REFUSED-URL
+                         "Parse error:illegal URI: \"http:////good.test/\" [4]")
+   http:good.test/: (:REFUSED-URL
+                     "the host is not one that every parser reads alike")
+   http:\\good.test/: (:REFUSED-URL
+                       "Parse error:URI \"http:\\\\\\\\good.test/\" contains illegal character #\\\\ at position 5.")
+    http://good.test/: (:REFUSED-URL
+                        "a space, a control character or one past ASCII")
+   good.test/: (:REFUSED-URL "no scheme")
+   HTTP://GOOD.TEST/: (200 :HOST "GOOD.TEST")
+   http://good.test../: (200 :HOST "good.test..")
+   http://.good.test/: (200 :HOST ".good.test")
+   http://ｇood.test/: (:REFUSED-URL
+                       "a space, a control character or one past ASCII")
+   http://good。test/: (:REFUSED-URL
+                       "a space, a control character or one past ASCII")
+   http://127.1/: (200 :HOST "127.1")
+   http://0x7f.1/: (200 :HOST "0x7f.1")
+   http://017700000001/: (200 :HOST "017700000001")
+   http://127.0.0.1./: (200 :HOST "127.0.0.1.")
+   http://[::1]/: (200 :HOST "[::1]")
+   http://[::ffff:127.0.0.1]/: (:REFUSED-URL
+                                "Parse error:URI \"http://[::ffff:127.0.0.1]/\" contains illegal character #\\. at position 18.")
+   http://[::1%25lo]/: (:REFUSED-URL
+                        "Parse error:URI \"http://[::1%25lo]/\" contains illegal character #\\% at position 11.")
+   http://[::1]evil.test/: (:REFUSED-URL
+                            "Parse error:impossible state: 11 [\"http://[::1]evil.test/\"]")
+
+== URLs with a user name or a password
+   http://user:word@good.test/: (:REFUSED-USERINFO
+                                 "the URL holds a user name or a password")
+   http://user@good.test/: (:REFUSED-USERINFO
+                            "the URL holds a user name or a password")
+   http://:word@good.test/: (:REFUSED-USERINFO
+                             "the URL holds a user name or a password")
+   http://@good.test/: (:REFUSED-USERINFO
+                        "the URL holds a user name or a password")
+   http://:@good.test/: (:REFUSED-USERINFO
+                         "the URL holds a user name or a password")
+   http://good.test@evil.test/: (:REFUSED-USERINFO
+                                 "the URL holds a user name or a password")
+   http://good.test:80@evil.test/: (:REFUSED-USERINFO
+                                    "the URL holds a user name or a password")
+   http://good.test%5c@evil.test/: (:REFUSED-USERINFO
+                                    "the URL holds a user name or a password")
+   http://a@b@good.test/: (:REFUSED-USERINFO
+                           "the URL holds a user name or a password")
+
+== the host the client would take if userinfo were not refused
+   http://good.test\@evil.test/: (:REFUSED-USERINFO
+                                  "the URL holds a user name or a password")
+   http://good.test;@evil.test/: (200 :HOST "good.test;@evil.test")
+   http://a@b@good.test/: (200 :HOST "a@b@good.test")
+
+== the same over https: the name for SNI
+   https://good.test/: (:DEADLINE :SNI
+                        "Hostname in TLS extension: \"good.test\"" :HOST
+                        "Host: good.test")
+   https://good.test\@evil.test/: (:REFUSED-USERINFO :SNI NIL :HOST NIL)
+   https://good.test#@evil.test/: (:DEADLINE :SNI
+                                   "Hostname in TLS extension: \"good.test\""
+                                   :HOST "Host: good.test")
+   https://good%2etest/: (:REFUSED-URL :SNI NIL :HOST NIL)
+   https://good.test./: (:DEADLINE :SNI
+                         "Hostname in TLS extension: \"good.test\"" :HOST
+                         "Host: good.test.")
+   https://127.1/: (:TLS-FAILURE :SNI "Hostname in TLS extension: \"127.1\""
+                    :HOST NIL)
+
+== what this process's .netrc and .curlrc added to the requests so far
+   Authorization fields: NIL
+   X-From-Curlrc fields: NIL
+   requests: 13
+   .netrc was opened: NIL
+
+== control: the watch on .netrc
+   opened, after the probe read it: T
+
+== conclusion
+VERDICT 1 | pass | URLs with userinfo: nine refused, nothing sent; 13 requests, none with credentials though HOME has a .netrc for the host (control passed)
+[exit status 0]

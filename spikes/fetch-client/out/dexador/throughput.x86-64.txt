@@ -1,0 +1,18 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/throughput.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== a body of 64 MiB with a Content-Length, three times
+   plain: (:SECONDS 0.084 :PROCESSOR 0.081 :CONSED-MIB 135 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.07 :PROCESSOR 0.069 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.064 :PROCESSOR 0.063 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   TLS: (:SECONDS 4.049 :PROCESSOR 4.047 :CONSED-MIB 137 :RESULT (200 67108864))
+   TLS: (:SECONDS 4.033 :PROCESSOR 4.032 :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS: (:SECONDS 4.0 :PROCESSOR 3.999 :CONSED-MIB 130 :RESULT (200 67108864))
+
+== small requests, one connection each
+   200 of them, plain: (:SECONDS 0.092 :PROCESSOR 0.052 :CONSED-MIB 9 :RESULT
+                        200)
+[exit status 0]

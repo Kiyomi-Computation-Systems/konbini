@@ -15,10 +15,14 @@
 ;;;;   no-cap-no-strings no cap, no strings: what is left is curl's own
 ;;;;   status-anywhere   any line that begins with HTTP/ is taken for a status line,
 ;;;;                     as the hop did once
+;;;;   odd-names         Dexador is shown a field whose name is no token, and refuses
+;;;;                     the whole response
 
 (in-package #:fetch-client)
 
 (defparameter *break* (uiop:getenv "SPIKE_BREAK"))
+(when (equal *break* "odd-names")
+  (setf *spoiled* '(:odd-names)))
 (defparameter *cap* *trailer-limit* "The hop's cap, whatever the break does.")
 (defparameter *growth-bound* (* 8 1024) "KiB the peak may grow by.")
 

@@ -20,7 +20,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                          "GnuTLS/3.8.13")
 
 == an answering peer, as a control
-   outcome: (:STATUS 200 :OCTETS 5589 :URI "https://site.test:45587/")
+   outcome: (:STATUS 200 :OCTETS 5591 :URI "https://site.test:40281/")
 
 == Drakma's only limit: :connection-timeout 2
    the peer read the request, so the handshake was complete: T
@@ -42,15 +42,15 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == :connection-timeout 2 with cl+ssl:*default-unwrap-stream-p* NIL
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("2.048" "2.013" "2.015" "2.013" "2.013")
+   seconds of each attempt: ("2.039" "2.016" "2.016" "2.016" "2.016")
    how the first one ended: (:ERROR CL+SSL::SSL-ERROR-SSL :TEXT
-                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X77E3EC00CE40) (SSL_get_error: 1). ERR_print_errors(): C0D6950BE4770000:error:40000044:lib(128)::reason(68):cl+ssl/src/bio.lisp:0:Unexpected serious-condition IO-TIMEOUT in the Lisp BIO: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:34658, peer: 127.0.0.2:34979\" {1203410763}>. "
+                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X79886400D050) (SSL_get_error: 1). ERR_print_errors(): C066929688790000:error:40000044:lib(128)::reason(68):cl+ssl/src/bio.lisp:0:Unexpected serious-condition IO-TIMEOUT in the Lisp BIO: I/O timeout while doing input on #<SB-SYS:FD-STREAM for \"socket 127.0.0.1:42198, peer: 127.0.0.2:42557\" {1203770763}>. "
                              :IS-AN-ERROR? T)
    ended within a second of the limit every time: T
 
 == sb-sys:with-deadline of 2 s around the call
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("2.002" "2.010" "2.010" "2.010" "2.009")
+   seconds of each attempt: ("2.003" "2.006" "2.006" "2.010" "2.010")
    how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
                              "A deadline was reached after 2 seconds."
                              :IS-AN-ERROR? NIL)
@@ -58,7 +58,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == sb-sys:with-deadline of 5 s around the call
    the peer read the request, so the handshake was complete: T
-   seconds of each attempt: ("5.024" "5.024" "5.024" "5.025" "5.025")
+   seconds of each attempt: ("5.004" "5.024" "5.025" "5.010" "5.000")
    how the first one ended: (:ERROR SB-SYS:DEADLINE-TIMEOUT :TEXT
                              "A deadline was reached after 5 seconds."
                              :IS-AN-ERROR? NIL)

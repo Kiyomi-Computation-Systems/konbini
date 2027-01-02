@@ -1,0 +1,63 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/silent-tls.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== handshake, then silence
+   SPIKE_BREAK: NIL
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36339)
+   used a proxy: NIL
+   deadline 2 s, run 1: (:SECONDS 2.006859d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36339)
+   used a proxy: NIL
+   deadline 2 s, run 2: (:SECONDS 2.002683d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 3: (:SECONDS 2.002796d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 4: (:SECONDS 2.002566d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, run 5: (:SECONDS 2.002722d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 2 s, all five times: (2.006859d0 2.002683d0 2.002796d0 2.002566d0
+                                  2.002722d0)
+   deadline 5 s, run 1: (:SECONDS 5.005019d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   failure: :DEADLINE
+   curl's code: NIL
+   curl's message: "the deadline passed"
+   condition: NIL
+   body octets delivered: 0
+   connected to: ("127.0.0.1" 36339)
+   used a proxy: NIL
+   deadline 5 s, run 2: (:SECONDS 5.00632d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 3: (:SECONDS 5.006494d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 4: (:SECONDS 5.0067d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, run 5: (:SECONDS 5.006557d0 :OUTCOME :DEADLINE :CODE NIL
+                         :SAME-THREAD? T :DESCRIPTORS+THREADS-BEFORE (6 2)
+                         :AFTER (6 2))
+   deadline 5 s, all five times: (5.005019d0 5.00632d0 5.006494d0 5.0067d0
+                                  5.006557d0)
+   requests the server decrypted (warm-up and runs): 11
+VERDICT 3 | pass | worst of 5: 2.007 s at a 2 s deadline (ok), 5.007 s at 5 s (ok); 11 of 11 handshakes completed
+[exit status 0]

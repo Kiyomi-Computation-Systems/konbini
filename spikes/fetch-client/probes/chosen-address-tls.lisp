@@ -14,6 +14,8 @@
 ;;;;   SPIKE_BREAK=no-verify-peer  CURLOPT_SSL_VERIFYPEER 0
 ;;;;   SPIKE_BREAK=by-address      put the chosen address in the URL, so curl
 ;;;;                               sends no name and checks the address
+;;;;   SPIKE_BREAK=common-name     for a client in Lisp: cl+ssl's own check alone, which
+;;;;                               takes the common name whatever the others say
 ;;;;
 ;;;; Set it inside the container:
 ;;;;   spikes/fetch-client/env sh -c 'SPIKE_BREAK=by-address PROBE=chosen-address-tls make spike NAME=fetch-client'
@@ -46,7 +48,11 @@
                      (if (string= *break* "by-address") (server-address server) host)
                      (server-port server))))
     (observe "URL" url)
-    (cond ((string= *break* "no-verify-host")
+    (cond ((and (not (curl?)) (member *break* '("no-verify-host" "no-verify-peer") :test #'string=))
+           (let ((*spoiled* (list (intern (string-upcase *break*) :keyword))))
+             (fetch-one-hop url (server-address server) (server-port server)
+                            :deadline 5 :ca-file ca-file :trace? t)))
+          ((string= *break* "no-verify-host")
            (weakened-fetch url (server-address server) (server-port server)
                            ca-file :ssl-verify-host))
           ((string= *break* "no-verify-peer")
@@ -111,6 +117,11 @@ NAMED for one that sends +NAME+, its output line-buffered."
 (defvar *address-only* (certificate! "address-only" *a* "IP:127.0.0.2" *authority*))
 (defvar *address-cn-name* (certificate! "address-cn-name" *name* "IP:127.0.0.2" *authority*))
 
+(defvar *other-cn-name* (certificate! "other-cn-name" *name* "DNS:other.test" *authority*))
+
+(when (string= *break* "common-name")
+  (setf *spoiled* '(:common-name)))
+
 (observe "SPIKE_BREAK" *break*)
 
 ;;; The name is sent, and the certificate is checked against it
@@ -157,7 +168,10 @@ server was sent no request."
                                 *untrusted*))
                 (cons "a certificate that names only the chosen address is refused"
                       (refused! "a certificate for the chosen address (CN and SAN), not the name"
-                                *address-only*)))))
+                                *address-only*))
+                (cons "a certificate whose alternative name is another and whose common name is this one is refused"
+                      (refused! "a certificate for another name whose common name is this one"
+                                *other-cn-name*)))))
     (let ((failed (mapcar #'car (remove-if #'cdr parts))))
       (verdict 2
                (if failed :fail :pass)

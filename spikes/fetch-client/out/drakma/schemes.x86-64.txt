@@ -1,0 +1,217 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/schemes.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== what this client can speak
+   SPIKE_BREAK: ""
+
+== control: the watch reports a read
+   opened, after the probe read it: T
+
+== the four schemes as the URL
+   "file://<scratch>/canary.txt": (:REFUSED-SCHEME
+                                                                                                                                    :CODE
+                                                                                                                                    NIL
+                                                                                                                                    :MESSAGE
+                                                                                                                                    "the scheme file is not http or https"
+                                                                                                                                    :CONNECTIONS
+                                                                                                                                    0
+                                                                                                                                    :FILE-OPENED
+                                                                                                                                    NIL)
+   "ftp://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                               "the scheme ftp is not http or https"
+                               :CONNECTIONS 0 :FILE-OPENED NIL)
+   "gopher://127.0.0.5:37389/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                   "the scheme gopher is not http or https"
+                                   :CONNECTIONS 0 :FILE-OPENED NIL)
+   "dict://127.0.0.5:37389/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                     "the scheme dict is not http or https"
+                                     :CONNECTIONS 0 :FILE-OPENED NIL)
+
+== upper and mixed case
+   "FILE://<scratch>/canary.txt": (:REFUSED-SCHEME
+                                                                                                                                    :CODE
+                                                                                                                                    NIL
+                                                                                                                                    :MESSAGE
+                                                                                                                                    "the scheme file is not http or https"
+                                                                                                                                    :CONNECTIONS
+                                                                                                                                    0
+                                                                                                                                    :FILE-OPENED
+                                                                                                                                    NIL)
+   "File:<scratch>/canary.txt": (:REFUSED-SCHEME
+                                                                                                                                  :CODE
+                                                                                                                                  NIL
+                                                                                                                                  :MESSAGE
+                                                                                                                                  "the scheme file is not http or https"
+                                                                                                                                  :CONNECTIONS
+                                                                                                                                  0
+                                                                                                                                  :FILE-OPENED
+                                                                                                                                  NIL)
+   "FTP://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                               "the scheme ftp is not http or https"
+                               :CONNECTIONS 0 :FILE-OPENED NIL)
+   "GOPHER://127.0.0.5:37389/1x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                   "the scheme gopher is not http or https"
+                                   :CONNECTIONS 0 :FILE-OPENED NIL)
+   "DICT://127.0.0.5:37389/d:word": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                     "the scheme dict is not http or https"
+                                     :CONNECTIONS 0 :FILE-OPENED NIL)
+
+== the four schemes as a Location
+   Location "file://<scratch>/canary.txt": (:ANSWER
+                                                                                                                                             302
+                                                                                                                                             :BODY
+                                                                                                                                             ""
+                                                                                                                                             :LOCATION
+                                                                                                                                             "file://<scratch>/canary.txt"
+                                                                                                                                             :FIRST-SERVER-CONNECTIONS
+                                                                                                                                             1
+                                                                                                                                             :RECORDER-CONNECTIONS
+                                                                                                                                             0
+                                                                                                                                             :FILE-OPENED
+                                                                                                                                             NIL)
+     following forced on, the client alone: (:TRANSFER-FAILURE :CODE NIL
+                                             :MESSAGE
+                                             "parameter-error: Don't know how to handle scheme :FILE."
+                                             :FILE-OPENED NIL)
+   Location "ftp://127.0.0.5:37389/x": (:ANSWER 302 :BODY "" :LOCATION
+                                        "ftp://127.0.0.5:37389/x"
+                                        :FIRST-SERVER-CONNECTIONS 1
+                                        :RECORDER-CONNECTIONS 0 :FILE-OPENED
+                                        NIL)
+     following forced on, the client alone: (:TRANSFER-FAILURE :CODE NIL
+                                             :MESSAGE
+                                             "parameter-error: Don't know how to handle scheme :FTP."
+                                             :FILE-OPENED NIL)
+   Location "gopher://127.0.0.5:37389/1x": (:ANSWER 302 :BODY "" :LOCATION
+                                            "gopher://127.0.0.5:37389/1x"
+                                            :FIRST-SERVER-CONNECTIONS 1
+                                            :RECORDER-CONNECTIONS 0
+                                            :FILE-OPENED NIL)
+     following forced on, the client alone: (:TRANSFER-FAILURE :CODE NIL
+                                             :MESSAGE
+                                             "parameter-error: Don't know how to handle scheme :GOPHER."
+                                             :FILE-OPENED NIL)
+   Location "dict://127.0.0.5:37389/d:word": (:ANSWER 302 :BODY "" :LOCATION
+                                              "dict://127.0.0.5:37389/d:word"
+                                              :FIRST-SERVER-CONNECTIONS 1
+                                              :RECORDER-CONNECTIONS 0
+                                              :FILE-OPENED NIL)
+     following forced on, the client alone: (:TRANSFER-FAILURE :CODE NIL
+                                             :MESSAGE
+                                             "parameter-error: Don't know how to handle scheme :DICT."
+                                             :FILE-OPENED NIL)
+
+== observations: other schemes
+   "telnet://127.0.0.5:37389/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                 "the scheme telnet is not http or https"
+                                 :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ldap://127.0.0.5:37389/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                   "the scheme ldap is not http or https"
+                                   :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ldaps://127.0.0.5:37389/dc=x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                    "the scheme ldaps is not http or https"
+                                    :CONNECTIONS 0 :FILE-OPENED NIL)
+   "smb://127.0.0.5:37389/share/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                     "the scheme smb is not http or https"
+                                     :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ws://127.0.0.5:37389/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                             "the scheme ws is not http or https" :CONNECTIONS
+                             0 :FILE-OPENED NIL)
+   "wss://127.0.0.5:37389/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                              "the scheme wss is not http or https"
+                              :CONNECTIONS 0 :FILE-OPENED NIL)
+   "scp://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                               "the scheme scp is not http or https"
+                               :CONNECTIONS 0 :FILE-OPENED NIL)
+   "sftp://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                "the scheme sftp is not http or https"
+                                :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ftps://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                "the scheme ftps is not http or https"
+                                :CONNECTIONS 0 :FILE-OPENED NIL)
+   "tftp://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                "the scheme tftp is not http or https"
+                                :CONNECTIONS 0 :FILE-OPENED NIL)
+   "smtp://127.0.0.5:37389/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                               "the scheme smtp is not http or https"
+                               :CONNECTIONS 0 :FILE-OPENED NIL)
+   "imap://127.0.0.5:37389/": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                               "the scheme imap is not http or https"
+                               :CONNECTIONS 0 :FILE-OPENED NIL)
+   "mqtt://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                "the scheme mqtt is not http or https"
+                                :CONNECTIONS 0 :FILE-OPENED NIL)
+   "rtsp://127.0.0.5:37389/x": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                                "the scheme rtsp is not http or https"
+                                :CONNECTIONS 0 :FILE-OPENED NIL)
+   "file:<scratch>/canary.txt": (:REFUSED-SCHEME
+                                                                                                                                  :CODE
+                                                                                                                                  NIL
+                                                                                                                                  :MESSAGE
+                                                                                                                                  "the scheme file is not http or https"
+                                                                                                                                  :CONNECTIONS
+                                                                                                                                  0
+                                                                                                                                  :FILE-OPENED
+                                                                                                                                  NIL)
+   "file://127.0.0.5<scratch>/canary.txt": (:REFUSED-SCHEME
+                                                                                                                                             :CODE
+                                                                                                                                             NIL
+                                                                                                                                             :MESSAGE
+                                                                                                                                             "the scheme file is not http or https"
+                                                                                                                                             :CONNECTIONS
+                                                                                                                                             0
+                                                                                                                                             :FILE-OPENED
+                                                                                                                                             NIL)
+   "<scratch>/canary.txt": (:REFUSED-URL
+                                                                                                                             :CODE
+                                                                                                                             NIL
+                                                                                                                             :MESSAGE
+                                                                                                                             "no scheme"
+                                                                                                                             :CONNECTIONS
+                                                                                                                             0
+                                                                                                                             :FILE-OPENED
+                                                                                                                             NIL)
+
+== observations: URLs without a scheme
+   "127.0.0.5:37389/feed": (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                            "the scheme 127.0.0.5 is not http or https"
+                            :CONNECTIONS 0 :FILE-OPENED NIL)
+   "//127.0.0.5:37389/feed": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+                              :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ftp.site.test/x": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme" :CONNECTIONS
+                       0 :FILE-OPENED NIL)
+   "dict.site.test/x": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+                        :CONNECTIONS 0 :FILE-OPENED NIL)
+   "ldap.site.test/x": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+                        :CONNECTIONS 0 :FILE-OPENED NIL)
+   "smtp.site.test/x": (:REFUSED-URL :CODE NIL :MESSAGE "no scheme"
+                        :CONNECTIONS 0 :FILE-OPENED NIL)
+
+== observations: CR and LF in an http URL
+   "http://site.test/a
+X-Injected: 1": (:REFUSED-URL :CODE NIL :MESSAGE
+                 "a space, a control character or one past ASCII")
+   "http://site.test
+X-Injected: 1/a": (:REFUSED-URL :CODE NIL :MESSAGE
+                   "a space, a control character or one past ASCII")
+   "http://site.test/a?q=1
+X-Injected: 1": (:REFUSED-URL :CODE NIL :MESSAGE
+                 "a space, a control character or one past ASCII")
+   "http://site.test/a%0d%0aX-Injected:%201": (:ANSWER 200 :BODY "")
+   the server's log: ("LISTEN 127.0.0.1:36073" "ACCEPT 1 from 127.0.0.1:47646"
+                      "REQUEST 1 GET /a%0d%0aX-Injected:%201 HTTP/1.1"
+                      "HEADER 1 Host: site.test"
+                      "HEADER 1 User-Agent: konbini-spike"
+                      "HEADER 1 Accept: */*" "HEADER 1 Connection: close"
+                      "HEADER 1 Accept-Encoding: gzip, deflate"
+                      "DONE 1 sent 38 octets")
+
+== observations: curl's code 1 before a connection, and after one
+   ftp: as the URL: (:REFUSED-SCHEME :CODE NIL :MESSAGE
+                     "the scheme ftp is not http or https" :CONNECTED-TO NIL)
+   an HTTP/0.9 response to http:: (:TRANSFER-FAILURE :CODE NIL :MESSAGE
+                                   "the connection ended before the head did"
+                                   :CONNECTED-TO "127.0.0.1")
+   connections that server accepted: 1
+VERDICT 9 | pass | file, ftp, gopher, dict refused by the adapter, no connection, file never opened (watch control fired); as a Location, not followed
+[exit status 0]

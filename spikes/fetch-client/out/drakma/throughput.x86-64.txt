@@ -1,0 +1,18 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/throughput.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== a body of 64 MiB with a Content-Length, three times
+   plain: (:SECONDS 0.105 :PROCESSOR 0.104 :CONSED-MIB 149 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.066 :PROCESSOR 0.065 :CONSED-MIB 131 :RESULT
+           (200 67108864))
+   plain: (:SECONDS 0.066 :PROCESSOR 0.065 :CONSED-MIB 129 :RESULT
+           (200 67108864))
+   TLS: (:SECONDS 4.045 :PROCESSOR 4.043 :CONSED-MIB 135 :RESULT (200 67108864))
+   TLS: (:SECONDS 4.194 :PROCESSOR 4.193 :CONSED-MIB 130 :RESULT (200 67108864))
+   TLS: (:SECONDS 4.066 :PROCESSOR 4.064 :CONSED-MIB 130 :RESULT (200 67108864))
+
+== small requests, one connection each
+   200 of them, plain: (:SECONDS 0.093 :PROCESSOR 0.067 :CONSED-MIB 10 :RESULT
+                        200)
+[exit status 0]

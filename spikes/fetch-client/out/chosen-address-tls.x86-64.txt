@@ -3,10 +3,10 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
 
 == a certificate for the name, on the chosen address
    server's default certificate: "for other.test"
-   URL: "https://site.test:33377/"
+   URL: "https://site.test:41287/"
    answer, status: 200
-   connected to: ("127.0.0.2" 33377)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:33377..."
+   connected to: ("127.0.0.2" 41287)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:41287..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "*   SSL certificate verified by GnuTLS"
                                                        "*   SSL certificate expiration date OK"
@@ -18,12 +18,12 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    server logged: ("Hostname in TLS extension: \"site.test\"")
 
 == a certificate for another name
-   URL: "https://site.test:35043/"
+   URL: "https://site.test:41151/"
    failure: :TLS-FAILURE
    curl's code and message: (60
                              "SSL: certificate subject name (other.test) does not match target hostname 'site.test'")
    connected to: (NIL NIL)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:35043..."
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:41151..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "*   SSL certificate verified by GnuTLS"
                                                        "*   SSL certificate expiration date OK"
@@ -33,23 +33,23 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    server received request lines: NIL
 
 == a certificate for the name from an untrusted authority
-   URL: "https://site.test:41437/"
+   URL: "https://site.test:40603/"
    failure: :TLS-FAILURE
    curl's code and message: (60
                              "SSL certificate verification failed: certificate signer not trusted. (CAfile: <scratch>/authority.pem CRLfile: none)")
    connected to: (NIL NIL)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:41437..."
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:40603..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "* SSL certificate verification failed: certificate signer not trusted. (CAfile: <scratch>/authority.pem CRLfile: none)")
    server received request lines: NIL
 
 == a certificate for the chosen address (CN and SAN), not the name
-   URL: "https://site.test:34347/"
+   URL: "https://site.test:32861/"
    failure: :TLS-FAILURE
    curl's code and message: (60
                              "SSL: certificate subject name (127.0.0.2) does not match target hostname 'site.test'")
    connected to: (NIL NIL)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:34347..."
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:32861..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "*   SSL certificate verified by GnuTLS"
                                                        "*   SSL certificate expiration date OK"
@@ -57,15 +57,30 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
                                                        "*   SSL certificate status verification SKIPPED"
                                                        "* SSL: certificate subject name (127.0.0.2) does not match target hostname 'site.test'")
    server received request lines: NIL
-VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused
 
-== not part of the verdict: CN is the name, the only SAN is the chosen address
-   URL: "https://site.test:43775/"
+== a certificate for another name whose common name is this one
+   URL: "https://site.test:36467/"
    failure: :TLS-FAILURE
    curl's code and message: (60
                              "SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
    connected to: (NIL NIL)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:43775..."
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:36467..."
+                                                       "*   CAfile: 1 certificates in <scratch>/authority.pem"
+                                                       "*   SSL certificate verified by GnuTLS"
+                                                       "*   SSL certificate expiration date OK"
+                                                       "*   SSL certificate activation date OK"
+                                                       "*   SSL certificate status verification SKIPPED"
+                                                       "* SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
+   server received request lines: NIL
+VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused; a certificate whose alternative name is another and whose common name is this one is refused
+
+== not part of the verdict: CN is the name, the only SAN is the chosen address
+   URL: "https://site.test:40851/"
+   failure: :TLS-FAILURE
+   curl's code and message: (60
+                             "SSL: certificate subject name (site.test) does not match target hostname 'site.test'")
+   connected to: (NIL NIL)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:40851..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "*   SSL certificate verified by GnuTLS"
                                                        "*   SSL certificate expiration date OK"
@@ -75,10 +90,10 @@ VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the se
 
 == not part of the verdict: a trailing dot on the name
    server's default certificate: "for other.test"
-   URL: "https://site.test.:36639/"
+   URL: "https://site.test.:37459/"
    answer, status: 200
-   connected to: ("127.0.0.2" 36639)
-   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:36639..."
+   connected to: ("127.0.0.2" 37459)
+   trace lines about the address and the certificate: ("*   Trying 127.0.0.2:37459..."
                                                        "*   CAfile: 1 certificates in <scratch>/authority.pem"
                                                        "*   SSL certificate verified by GnuTLS"
                                                        "*   SSL certificate expiration date OK"

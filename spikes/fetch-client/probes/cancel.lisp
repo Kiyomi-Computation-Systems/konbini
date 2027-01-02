@@ -19,6 +19,9 @@
 ;;;; delay before CANCEL! is spread over one second, to sample every phase of a
 ;;;; turn and of curl's tick.
 ;;;;
+;;;; A client in Lisp has one way only. What is counted for it in place of handles are
+;;;; the sockets and the TLS contexts that its adapter makes.
+;;;;
 ;;;; SPIKE_BREAK makes the verdict fail, to show that it can (the first three touch
 ;;;; the dripping body only):
 ;;;;   no-cancel   the flag that is set is not the hop's
@@ -47,6 +50,39 @@
   (equal *break* name))
 
 ;;; Watch the handle, without touching the core
+
+(defvar *serials* (make-hash-table :test 'eq :weakness :key) "A number for a socket.")
+
+(defun serial-of (thing)
+  (if (integerp thing)
+      thing
+      (alexandria:ensure-gethash thing *serials* (1+ (hash-table-count *serials*)))))
+
+(defun serial-key (thing)
+  "A number that no other socket or context alive has."
+  (if (cffi:pointerp thing) (cffi:pointer-address thing) (serial-of thing)))
+
+(defun watch-maker! (name)
+  (sb-int:encapsulate name 'watch
+                      (lambda (function &rest arguments)
+                        (let ((made (apply function arguments)))
+                          (push (serial-key made) *made*)
+                          made))))
+
+(defun watch-closer! (name)
+  (sb-int:encapsulate name 'watch
+                      (lambda (function thing)
+                        (unless (break? "no-cleanup")
+                          (push (serial-key thing) *cleaned*)
+                          (funcall function thing)))))
+
+(unless (curl?)
+  (mapc #'watch-maker! '(make-socket! make-tls-context!))
+  (mapc #'watch-closer! '(close-socket! free-tls-context!))
+  (when (break? "no-turn")
+    (setf *spoiled* '(:no-turn))))
+
+(defparameter *ways* (if (curl?) '(:multi :easy) '(:multi)))
 
 (sb-int:encapsulate 'easy-init! 'watch
                     (lambda (function)
@@ -131,7 +167,14 @@ body octets (AWAIT-BODY?) or after the start. DRIPPING? lets the breaks apply."
                 (cancel! (if (and dripping? (break? "no-cancel")) (make-cancel-flag) flag))
                 start))))
          (outcome (fetch-one-hop url address port
-                                 :flag flag :deadline deadline :way way :limit limit
+                                 :flag flag :way way
+                                 ;; Without a turn a client in Lisp never sees the flag.
+                                 :limit (if (and (break? "no-turn") (not (curl?)))
+                                            (min limit 100000000)
+                                            limit)
+                                 :deadline (if (and (break? "no-turn") (not (curl?)))
+                                               (min deadline 3)
+                                               deadline)
                                  :on-chunk (lambda (octets)
                                              (declare (ignore octets))
                                              (sb-thread:signal-semaphore arrived))))
@@ -148,7 +191,9 @@ body octets (AWAIT-BODY?) or after the start. DRIPPING? lets the breaks apply."
                 :address (and (failure-p outcome) (failure-address outcome))
                 :freed? (equal before after)
                 :before before :after after
-                :handle? (and (= (ecase way (:multi 2) (:easy 1)) (length new-made))
+                :handle? (and (if (curl?)
+                                  (= (ecase way (:multi 2) (:easy 1)) (length new-made))
+                                  (plusp (length new-made)))
                               (equal new-made new-cleaned))))))
 
 ;;; A situation: many runs, and their distribution
@@ -289,7 +334,8 @@ turn, every CANCEL! would come at the same point of one."
   "Judge LABEL by the :MULTI way, and only measure the :EASY one."
   (unless (apply #'situation! label url address port multi-offsets :way :multi options)
     (push label *failed*))
-  (apply #'situation! label url address port easy-offsets :way :easy options))
+  (when (curl?)
+    (apply #'situation! label url address port easy-offsets :way :easy options)))
 
 (with-server (drip (start-scripted-server!
                     `((:await-request)
@@ -300,7 +346,7 @@ turn, every CANCEL! would come at the same point of one."
     (with-server (silent (start-scripted-server! '((:hold))))
       ;; Whatever the libraries and threads open once is opened before anything
       ;; is counted.
-      (dolist (way '(:multi :easy))
+      (dolist (way *ways*)
         (cancelled-run "http://site.test/" (server-address stall) (server-port stall)
                        :await-body? t :offset 0.1 :deadline 30 :way way)
         (cancelled-run "https://site.test/" (server-address silent) (server-port silent)
@@ -313,9 +359,10 @@ turn, every CANCEL! would come at the same point of one."
                       :deadline (if (break? "no-cancel") 2 30))
         (unless passed?
           (push "a dripping body" *failed*))
-        (situation! "a dripping body"
-                    "http://site.test/" (server-address drip) (server-port drip)
-                    (spread (runs-of 5)) :await-body? t :deadline 30 :way :easy)
+        (when (curl?)
+          (situation! "a dripping body"
+                      "http://site.test/" (server-address drip) (server-port drip)
+                      (spread (runs-of 5)) :await-body? t :deadline 30 :way :easy))
         (server-report! drip)
         (both-ways! "a stalled body"
                     "http://site.test/" (server-address stall) (server-port stall)
@@ -332,7 +379,8 @@ turn, every CANCEL! would come at the same point of one."
           (both-ways! "TCP unanswered" "http://site.test/" "127.0.0.3" port
                       (spread (runs-of 10)) (spread (runs-of 4)) :deadline 3)
           (looks! "TCP unanswered" "http://site.test/" "127.0.0.3" port :deadline 3 :way :multi)
-          (looks! "TCP unanswered" "http://site.test/" "127.0.0.3" port :deadline 3 :way :easy)
+          (when (curl?)
+            (looks! "TCP unanswered" "http://site.test/" "127.0.0.3" port :deadline 3 :way :easy))
           (mapc #'sb-bsd-sockets:socket-close sockets))
         (both-ways! "TLS handshake unanswered"
                     "https://site.test/" (server-address silent) (server-port silent)
@@ -351,7 +399,7 @@ turn, every CANCEL! would come at the same point of one."
                         "http://site.test/" (server-address flood) (server-port flood)
                         (early (runs-of 10)) (early (runs-of 5))
                         :await-body? t :deadline 30 :limit 4000000000)))
-        (dolist (way '(:multi :easy))
+        (dolist (way *ways*)
           (looks! "TLS handshake unanswered" "https://site.test/"
                   (server-address silent) (server-port silent) :deadline 3 :way way)
           (looks! "a stalled body" "http://site.test/"

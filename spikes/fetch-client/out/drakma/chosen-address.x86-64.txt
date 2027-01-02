@@ -1,0 +1,199 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/chosen-address.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: ""
+
+== what this process's system resolver says
+   site.test: "Name service error in \"getaddrinfo\": -11 (System error)"
+   localhost: (127 0 0 1)
+
+== control, nothing forced: answers-b.test
+   answered by: "from B"
+   the transport reports: (NIL NIL)
+   the system resolver was asked for: ("answers-b.test")
+   new connections at B: 1
+
+== control, nothing forced: localhost
+   answered by: "from B"
+   the transport reports: (NIL NIL)
+   the system resolver was asked for: ("localhost")
+   new connections at B: 1
+
+== a .test name nothing can answer
+   URL: "http://site.test:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 1 Host: site.test:45425"
+   the system resolver was asked for: NIL
+
+== a name the system resolver answers B
+   URL: "http://answers-b.test:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 2 Host: answers-b.test:45425"
+   the system resolver was asked for: NIL
+
+== localhost
+   URL: "http://localhost:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 3 Host: localhost:45425"
+   the system resolver was asked for: NIL
+
+== trailing dot
+   URL: "http://site.test.:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 4 Host: site.test.:45425"
+   the system resolver was asked for: NIL
+
+== trailing dot on localhost
+   URL: "http://localhost.:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("localhost")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 5 Host: localhost.:45425"
+   the system resolver was asked for: NIL
+
+== upper case
+   URL: "http://ANSWERS-B.TEST:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 6 Host: ANSWERS-B.TEST:45425"
+   the system resolver was asked for: NIL
+
+== no port in the URL
+   URL: "http://answers-b.test/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 7 Host: answers-b.test"
+   the system resolver was asked for: NIL
+
+== another port in the URL
+   URL: "http://answers-b.test:1/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 8 Host: answers-b.test:1"
+   the system resolver was asked for: NIL
+
+== IPv6 literal
+   URL: "http://[::1]:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("::1")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 9 Host: [::1]:45425"
+   the system resolver was asked for: NIL
+
+== numeric address B in the URL
+   URL: "http://127.0.0.1:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 10 Host: 127.0.0.1:45425"
+   the system resolver was asked for: NIL
+
+== numeric address B as one number
+   URL: "http://2130706433:45425/"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("127.0.0.1")
+   the transport reports: ("127.0.0.2" 45425)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 11 Host: 2130706433:45425"
+   the system resolver was asked for: NIL
+
+== https
+   URL: "https://site.test:36897/page"
+   the chosen address: "127.0.0.2"
+   the caller's resolver was asked: ("site.test")
+   the transport reports: ("127.0.0.2" 36897)
+   answered by: "from A"
+   new connections at A, at B: (0 0)
+   Host header A saw: NIL
+   the system resolver was asked for: NIL
+
+== the chosen address is ::1
+   URL: "http://answers-b.test:37973/"
+   the chosen address: "::1"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("::1" 37973)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 1 Host: answers-b.test:37973"
+   the system resolver was asked for: NIL
+
+== the same address written in full, 0:0:0:0:0:0:0:1
+   URL: "http://answers-b.test:37973/"
+   the chosen address: "0:0:0:0:0:0:0:1"
+   the caller's resolver was asked: ("answers-b.test")
+   the transport reports: ("::1" 37973)
+   answered by: "from A"
+   new connections at A, at B: (1 0)
+   Host header A saw: "HEADER 2 Host: answers-b.test:37973"
+   the system resolver was asked for: NIL
+
+== userinfo that looks like a host
+   URL: "http://site.test@localhost:45425/"
+   ending: (:REFUSED-USERINFO "the URL holds a user name or a password")
+   new connections at A, at B: (0 0)
+   what A was sent: NIL
+   the system resolver was asked for: NIL
+
+== a user name and a password
+   URL: "http://user:secret@site.test:45425/"
+   ending: (:REFUSED-USERINFO "the URL holds a user name or a password")
+   new connections at A, at B: (0 0)
+   what A was sent: NIL
+   the system resolver was asked for: NIL
+
+== the transport led astray: A is chosen, CONNECT_TO names B
+   ending: (:WRONG-ADDRESS
+            "connected to 127.0.0.1 port 45425, not to 127.0.0.2 port 45425; no request was sent")
+   the transport reports: ("127.0.0.1" 45425)
+   requests B was sent: 0
+VERDICT 1 | pass | 14 of 14 URL shapes, https and a chosen ::1 among them, reached only the chosen address with no name looked up; URLs with userinfo refused, nothing sent; a connection led astray ended before the request; controls without a forced address reached B
+
+== not part of the verdict: addresses the transport takes as it is given them
+   chosen ::ffff:127.0.0.1, a server on 127.0.0.1: ("from A" :REPORTED
+                                                    ("::ffff:127.0.0.1" 46293))
+   chosen 0.0.0.0, a server on 127.0.0.1: ((:WRONG-ADDRESS
+                                            "connected to 127.0.0.1 port 46293, not to 0.0.0.0 port 46293; no request was sent")
+                                           :REPORTED ("127.0.0.1" 46293))
+   what this shows: "two more ways to write this machine: which addresses are permitted is for the caller to decide, on the octets of the address"
+
+== not part of the verdict: what is reported when no connection was made
+   a certificate for another name: (:TLS-FAILURE :REPORTED ("127.0.0.2" 46713))
+   a port where nothing listens: (:CONNECT-FAILURE :REPORTED (NIL NIL))
+
+== not part of the verdict: a resolver that never returns
+   hop deadline, seconds: 1
+   after 3 seconds the call has: :NOT-RETURNED
+   its thread is alive: T
+   what this shows: "the hop's deadline starts in the hop; nothing here bounds the resolver"
+[exit status 0]

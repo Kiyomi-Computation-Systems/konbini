@@ -1,0 +1,323 @@
+#+title: Spike 7: libcurl, Drakma and Dexador on the same fourteen cases
+
+* Status
+
+Run on 2027-01-01, x86-64, in the development container (=spikes/fetch-client/env=).
+=RESULT.org= ran libcurl on every case, Drakma on three and Dexador on none. Here all
+three run through the same probes. This file states what was found. It chooses no
+client.
+
+The outputs are =out/*.x86-64.txt= (libcurl), =out/drakma/= and =out/dexador/=. arm64
+was not run for Drakma or Dexador.
+
+* What was compared
+
+One function, =fetch-one-hop=, with the same arguments, outcomes and failure kinds over
+each client:
+
+| Client | Version | TLS library | Adapter |
+|--------+---------+-------------+---------|
+| libcurl | 8.20.0 | GnuTLS 3.8.13 | =binding.lisp=, =hop.lisp= |
+| Drakma | 2.0.10 | OpenSSL 3.5.7, through cl+ssl | =drakma-hop.lisp=, =lisp-hop.lisp= |
+| Dexador | 0.9.16 (20261227-46ab208) | OpenSSL 3.5.7, through cl+ssl | =dexador-hop.lisp=, =lisp-hop.lisp= |
+| Dexador, the predecessor's | 20260406-f068b40 | the same | the same; only in =dexador-faults= |
+
+The TLS libraries differ, so a difference in TLS is not purely one of clients.
+
+No function of a client is redefined, and no internal function of one is called. Each
+adapter's header says of every rule who keeps it.
+
+*How the two Lisp adapters work.* Neither client can do all of this over a connection
+of its own: Dexador cannot be told an address, and neither has, on SBCL, a deadline for the whole
+request. Both document a =:stream= argument and then open nothing themselves. So the
+adapter opens the socket to the numeric address, compares the peer, does TLS with
+cl+ssl, and gives the client a stream that counts octets, reads the head first and
+checks the chunks before the client sees them. The client still writes the request,
+parses the head, takes the chunks apart and, Dexador only, inflates.
+
+* The table
+
+"The client's own" means the client does it when called as its manual says; what it does
+without the adapter is in =lisp-alone=. A pass counts only if the verdict was watched
+failing with a break planted; "Breaks" lists them.
+
+| # | Case | libcurl | Drakma | Dexador |
+|---+------+---------+--------+---------|
+| 1 | Chosen address | pass, with adapter work (compares the address, refuses a mismatch) | pass, with adapter work (the socket, the comparison) | pass, with adapter work (the socket, the comparison, no second connection) |
+| 2 | Chosen address with TLS | pass, with adapter work (unsets three variables) | pass, with adapter work (TLS through cl+ssl, alternative names, variables) | pass, with adapter work (the same) |
+| 3 | Silent TLS peer | pass, with adapter work (turns of 50 ms) | pass, with adapter work (a deadline around the hop) | pass, with adapter work (the same) |
+| 4 | Silent or dripping peer | pass, with adapter work (turns) | pass, with adapter work (the same deadline) | pass, with adapter work (the same deadline) |
+| 5 | Body delimited by close | pass, the client's own | pass, the client's own | pass, the client's own (not in the predecessor's version) |
+| 6 | Compressed bomb | pass, with adapter work (counts in the write callback, refuses codings not asked for) | pass, with adapter work (inflates with chipz in pieces, counts, refuses codings) | pass, with adapter work (reads Dexador's inflated stream in pieces, counts, refuses codings) |
+| 7 | Plain body past the limit | pass, with adapter work (counts) | pass, with adapter work (reads in pieces, counts) | pass, with adapter work (the same) |
+| 8 | Redirect returned, not followed | pass, the client's own | pass, the client's own (=:redirect nil=) | pass, the client's own (=:max-redirects 0=) |
+| 9 | Refused schemes | pass, the client's own | pass, with adapter work (refused before it connects; Drakma alone refuses them too) | pass, with adapter work (Dexador alone connects for =file:=, =ftp:=, =gopher:= and =dict:=) |
+| 10 | Proxy variables | pass, the client's own | pass, the client's own (it reads none) | pass, the client's own (=:proxy nil=) |
+| 11 | Cancellation, every phase | pass, with adapter work (turns) | pass, with adapter work (the same turns) | pass, with adapter work (the same turns) |
+| 12 | A condition or an interrupt in the hop | pass, with adapter work (callbacks record; interrupts held off) | pass, with adapter work (interrupts taken once a turn) | pass, with adapter work (the same) |
+| 13 | Two workers, 1,000 requests each | pass, with adapter work (frees each handle) | pass, with adapter work (one TLS context a hop, freed) | pass, with adapter work (the same) |
+| 14 | Version report | pass, the client's own | pass, with adapter work (ASDF version; OpenSSL asked through CFFI) | pass, with adapter work (the same) |
+
+| Extra property | libcurl | Drakma | Dexador |
+|----------------+---------+--------+---------|
+| Trailers capped at 16 KiB | pass, with adapter work | pass, with adapter work | pass, with adapter work (failed at first: see "Dexador") |
+| Octets on the wire capped | pass, with adapter work (needs curl 8.7) | pass, with adapter work | pass, with adapter work |
+| A coding not asked for is refused | pass, with adapter work | pass, with adapter work | pass, with adapter work |
+| Credentials in the URL refused | pass, the client's own | pass, with adapter work (puri reads some as part of the host) | pass, with adapter work (Dexador drops them and goes on) |
+| =.netrc= not read | pass, the client's own | pass, the client's own (it has no such feature) | pass, the client's own (the same) |
+| The environment does not choose the anchors | pass, with adapter work | pass, with adapter work | pass, with adapter work |
+| =SSLKEYLOGFILE= writes nothing | pass, with adapter work | unchecked (nothing written, with the variable left set too) | unchecked (the same) |
+| Cancelled in every phase | pass, with adapter work | pass, with adapter work | pass, with adapter work |
+| Interrupted at any moment, 50 times a phase | pass, with adapter work | pass, with adapter work | pass, with adapter work |
+| A certificate whose alternative name is another and whose common name is this one | pass, the client's own | pass, with adapter work (OpenSSL's check through CFFI) | pass, with adapter work (the same) |
+| Heads and chunks without end, huge chunks announced | unchecked (held; no break can be planted in curl's own limits) | pass, with adapter work | pass, with adapter work |
+| No second connection after a bad head | not applicable (the hop's address holds for every connection of the transfer) | pass, the client's own | pass, with adapter work (the stream's =close= ends the hop) |
+| A truncated gzip body | fail (returned as a complete 200) | unchecked (reported as a failure) | unchecked (reported as a failure) |
+| URLs that two parsers read differently | unchecked: accepts more shapes than a strict parser (=RESULT.org=, "What the product must do", 5) | unchecked: adapter refuses what puri and a strict reading differ on | unchecked: the same with quri |
+| Request fields of the caller's that would smuggle | unchecked (the same code of =hop.lisp= refuses them for all three) | unchecked | unchecked |
+| A saved executable works, the variables removed | pass, with adapter work (set up when it starts) | unchecked | unchecked |
+
+=chosen-address-tls= has one part more than it had, for all three clients: the certificate
+whose common name is this one and whose alternative name is another. =heads-and-chunks=,
+=lisp-reconnect= and =throughput= are new. No existing criterion was changed.
+
+"Unchecked" here means that the probe ran and showed what the cell says, but no planted
+break was watched failing, or the probe has no verdict. All of =127.1=, =0x7f.1= and
+=017700000001= are still accepted as host names in all three: the adapter connects to
+the chosen address whatever they say, and refusing them is the pure half's work.
+
+* Figures side by side
+
+No bound was changed. These are the figures the verdicts rest on, from the final runs.
+
+| Measure | libcurl | Drakma | Dexador |
+|---------+---------+--------+---------|
+| 3: worst of five at 2 s and at 5 s | 2.001, 5.001 | 2.008, 5.021 | 2.009, 5.020 |
+| 4: the same for a dripping body at 12 s | 12.001 | 12.014 | 12.016 |
+| 6: growth of the peak, the two ways, KiB | 2,816 and 2,384 | 30,008 and 4,296 | 10,244 and 5,424 |
+| 7: the same for 16 MB of trailers (bound 8,192) | 52 | 2,320 | 3,488 |
+| 7: the same for a head without end (bound 8,192) | 5,688 | 7,492 | 7,480 |
+| 11: worst from the flag to the return, any phase, ms | 50 | 51 | 50 |
+| 13: growth of =malloc= from before to after, plain then TLS, octets | 173, 104 | 28, 0 | -134, 52 |
+| 13: the same from the first pause to the last | 10,168, 4,871 | 61,391, 32,168 | 69,652, 46,211 |
+
+In case 6 the first figure of a Lisp client holds what its first transfer allocates once.
+
+*Speed* (=throughput=, no criterion). A plain body of 64 MiB takes about 0.1 s with all
+three. Over TLS it takes 0.07 to 0.09 s with libcurl and about 4 s with the two Lisp
+adapters, all of it processor time: =lisp-hop.lisp= reads cl+ssl an octet at a time,
+because cl+ssl's =read-sequence= waits until the buffer is full. That is the adapter's
+way, not a limit of the clients; no faster way was tried.
+
+* Per client
+
+** libcurl
+
+- *Brings:* no Lisp system beyond CFFI. Natively libcurl and what it links to: a TLS
+  library, zlib and, in Guix's build, zstd, libidn2, libpsl, nghttp2 and Kerberos.
+  The project loads none of them today.
+- *Adapter:* 780 lines of code (=binding.lisp= 247, =hop.lisp= 533; no blank lines
+  or comments). About 220 of =hop.lisp='s are the record and the limits that all three
+  hops use.
+- *The adapter does what curl does not:* turns of the multi interface, so that the
+  flag and the clock are read before a connection exists; the caps on trailers and on
+  the wire; refusing codings not asked for; comparing the address; unsetting
+  =SSL_CERT_FILE=, =SSL_CERT_DIR= and =SSLKEYLOGFILE=; holding interrupts off in C.
+- *Only a change to curl could fix:* a truncated compressed body is a complete answer.
+
+** Drakma
+
+- *Brings:* =drakma= 2.0.10, =puri= 20260406-4bbab89 and =chipz= 20261226-4e2d5f7, new
+  to =ocicl.csv=. =cl+ssl= is pinned already but no profile loads it. Natively
+  =libssl= and =libcrypto=, which the project does not load today. Everything else it
+  needs is in the =full= profile. puri is under the Lisp LGPL.
+- *Adapter:* 777 lines of code (=drakma-hop.lisp= 81, =lisp-hop.lisp= 696), and the
+  shared part of =hop.lisp=.
+- *The adapter does what Drakma does not:* connects and compares; TLS, because Drakma
+  does none on a stream it is given; the deadline (=:connection-timeout= bounds each
+  wait and not the request, and over TLS not even that); stops at =Content-Length=;
+  refuses a short body; inflates; reads the header fields itself, because Drakma drops
+  a field whose name is not yet a keyword and joins repeated ones (two =Set-Cookie=
+  become one text); skips interim responses other than 100; refuses what puri reads as
+  a host although it holds =@=; puts back the brackets of an IPv6 address in =Host=.
+- *Drakma alone keeps:* the chosen address, with =:real-host= (the port comes from the
+  URL, and it does not say where it connected); the certificate with
+  =:verify :required=; no redirect; no proxy; schemes.
+- *Only a change to Drakma could fix:* nothing that a case or a property asks. TLS over
+  a given stream, unknown header names and a deadline for the whole request are missing
+  in it; the adapter goes round each.
+
+** Dexador
+
+- *Brings:* =dexador= 20261227-46ab208, =cl-cookie= 20261221-f0697e6, =trivial-mimes=
+  20261218-306cc94 and =chipz= 20261226-4e2d5f7, new to =ocicl.csv=; =cl+ssl= and the two
+  native libraries as for Drakma. Everything else is in the =full= profile today.
+- *Adapter:* 778 lines of code (=dexador-hop.lisp= 82, =lisp-hop.lisp= 696), and the
+  shared part of =hop.lisp=.
+- *Connecting to a chosen address:* its source has no argument for an address, a
+  resolver or a socket; =:stream= is the only way. An address in the URL with a =Host=
+  field of one's own would serve plain HTTP only, because the name for TLS comes from
+  the URL.
+- *The trap of =:stream=.* On an error before the head is read, other than a timeout,
+  Dexador closes the stream it was given, looks the URL's host up, connects there and
+  sends the request again. Given a plain stream it did so after 7 of 8 spoiled
+  heads and connections (=lisp-reconnect=). The adapter keeps its own errors from
+  Dexador, and takes a =close= before the head as the end of the hop.
+- *The adapter does what Dexador does not:* connects and compares; TLS on the stream;
+  the deadline (=:read-timeout= bounds each wait and not the request, and over TLS not
+  even that); refuses other schemes and credentials; skips interim responses (Dexador
+  takes the first head, 103 for example, for the answer); refuses codings; hides
+  =Content-Encoding= when Dexador should not decode, and a field whose name is no token
+  (=HTTP/x=), for which Dexador refuses the whole response.
+- *One verdict failed first.* In the first whole run =trailers= failed for Dexador: with a
+  field named =HTTP/x= in the head, its parser refused the response, where the verdict
+  asks for the =Location= and the cap. Nothing was unbounded. The adapter then began to
+  hide such fields from it, and the probe passes; the break odd-names brings the
+  failure back. The probe's criterion was not changed.
+- *Dexador alone keeps:* the certificate; no redirect; no proxy when told; a short body
+  is an error; inflating in pieces.
+- *Only a change to Dexador could fix:* it sends =Content-Length: 0= with a GET; it
+  cannot be told not to decode; the second connection cannot be turned off, only
+  prevented from below; a response with two equal =Content-Length= fields, which the
+  other two accept, is refused by its parser. None of them fails a case.
+- It reads =HTTPS_PROXY= and =HTTP_PROXY= when it is loaded, which in a built executable
+  is at build time, and again when a saved image starts. =trivial-mimes= reads
+  =/etc/mime.types= when it is loaded, if there is one. The adapter uses neither.
+
+** Both Lisp clients, through cl+ssl
+
+- cl+ssl takes a certificate's common name even when its alternative names say another
+  host. libcurl refused such a certificate. The adapter asks OpenSSL's
+  =X509_check_host= as well.
+- OpenSSL asks the environment for =OPENSSL_CONF=, =SSL_CERT_FILE= and =SSL_CERT_DIR=
+  (=trust-env=). The adapter unsets the last two. What a file named by the first could
+  change was not tried.
+- Chunga, under both, makes a vector of the size a chunk announces (FL-APP-11): a chunk
+  that says 400 MB took that much of the Lisp heap. The adapter reads the size first.
+- With =cl+ssl:*default-unwrap-stream-p*= NIL a socket timeout reaches a TLS read, each
+  wait by itself (=RESULT.org=, "Drakma"). It was not tried with Dexador.
+- Without the adapter, a peer silent after the TLS handshake holds either client for
+  longer than the 12 s it was watched, with its own limit at 2 s.
+
+* The predecessor's Dexador
+
+Read as evidence: the predecessor's =src/fetcher.lisp=, at the commit this project
+characterised. No code was copied; what it does is described here in this file's own
+words. The version it pins was restored by its digest and ran beside the current one
+(=dexador-faults=). "Alone" in the table is Dexador called with the predecessor's
+arguments, without the predecessor's deadline and without its second request. Both
+versions ran over the cl+ssl, usocket and fast-http that this project pins, which are
+newer than the predecessor's.
+
+** The four faults
+
+| Fault | In the predecessor's file | Its version, alone | Current version, alone | Either, with the adapter |
+|-------+---------------------------+--------------------+------------------------+--------------------------|
+| 1. The address checked is not the one connected to | present, and not noted as a fault: the host is looked up and checked before every hop, and the client then looks it up again. It notes only that both use the same lookup and so the same address family | has it: looked the name up again and went to the other server | has it: the same | gone: no name looked up, the chosen server |
+| 2. A read timeout does not bound a TLS read | known, with the 26.5-hour hang: a deadline of twice the request timeout around each hop | has it: not back after 12 s, limit 2 s. Over plain HTTP it ends at 2.0 s | has it: the same | gone: 2.01 s |
+| 3. No body delimited by close | known: when the parser refuses the response, the hop is asked again with HEAD, which gives the status and the headers and no body | has it: the request fails (=INVALID-VERSION=) | *gone*: the whole body | gone |
+| 4. The limit comes after the whole body | known: the length of the decoded text is compared with the limit, in characters, after the whole fetch; what is larger is not parsed | has it: 256 MiB decoded, the peak grew by 1,281 MiB | has it: 1,281 MiB | gone: stopped at 1 MiB, the peak grew by 3 MiB |
+
+Its deadline and its HEAD request were read, not run.
+
+** Its workarounds
+
+| What the predecessor does | Does the adapter need it? |
+|---------------------------+---------------------------|
+| A deadline of twice the request timeout around each hop, connect, handshake and body together | yes, the same mechanism of SBCL's. The adapter cuts it into turns of 50 ms, so that the cancellation flag is read as well |
+| A passed deadline counts as a timeout and not as a network failure, although its condition is no =error= | yes: the kind =:deadline= |
+| A HEAD request when the parser refuses the response, inside the same deadline | no: the current Dexador reads such a body, and the adapter returned it whole with the predecessor's version too. HEAD saves the status and the headers; the page is lost |
+| No redirect is followed by the client | yes, the same |
+| A status of 400 and above is an ordinary result | yes; here with Dexador's own restart, which keeps the body a stream |
+| A =User-Agent= of its own | yes: Dexador's default holds the kernel's version |
+| Every hop's scheme and host are checked in a loop of its own, and a URL with no host is refused | the loop, no: it is the caller's, above the hop. The two checks, yes: the adapter makes them for its one hop |
+| The check looks a name up as the client will, so that both see the same address family | no: one address is chosen and connected to, and the peer is compared with it |
+| The decoded text is held to the limit before it is parsed | no: octets are counted as they arrive |
+| A stop waits for the worker for a bounded time and then leaves it behind, because a worker in a socket read does not see the stop flag | no: the flag ends a hop within about 50 ms, in every phase |
+
+These it has and the adapter lacks:
+
+| What the predecessor does | In the adapter |
+|---------------------------+----------------|
+| Tells a refused connection and a response that cannot be parsed from other network failures, and does not retry those two by itself | *lacking*: a refused connection is a =:connect-failure= and a bad response a =:transfer-failure=, each together with other causes. Only the message tells them apart; the curl hop also has curl's code |
+| Keeps the text of an error out of what it serves, because the text can hold the URL; only the condition's type is served | *lacking*: the message of a failure is the condition's own text, and puri's quotes the URL |
+| Catches conditions that are no =error=, such as an exhausted heap, so that one fetch cannot end the worker | *lacking, on purpose*: such a condition leaves the hop, which frees what it holds (=lisp-interrupt=). =AGENTS.md= forbids the handler |
+| Tries https before http, and goes back to http only after a failure that came fast | *lacking*: it is a choice of URL, above the hop |
+| Reports a worker that has stopped making progress, and starts one that died again | *lacking*: the worker's, above the hop |
+| Takes the error that macOS gives for a refused connection as a refusal | not needed: Linux only |
+
+The predecessor passes neither =:proxy= nor =:use-connection-pool=, so Dexador's defaults
+applied: the two proxy variables and the pool.
+
+* Breaks
+
+Each was planted for Drakma and for Dexador, and the verdict named failed. The breaks for
+libcurl are those of =RESULT.org=. Nineteen of them were run again, because the probes
+were changed, and the verdict failed each time: chosen-address (unforced, no-compare,
+userinfo), url-and-netrc (both), chosen-address-tls (no-verify-host), trust-env,
+saved-core (keep-ready), redirect (both), schemes, proxy-env, trailers (no-cap),
+wire-octets (no-cap), cancel (no-turn, no-cleanup) and two-workers (leak-handle,
+leak-failed, crosstalk).
+
+| Case | Probe | =SPIKE_BREAK= |
+|------+-------+---------------|
+| 1 | =chosen-address= | unforced, wrong-address, no-compare, userinfo |
+| 1 | =url-and-netrc= | netrc, userinfo |
+| 1 | =lisp-reconnect= | reconnects (Dexador only; Drakma passes it, having nothing to break), elsewhere |
+| 2 | =chosen-address-tls= | no-verify-host, no-verify-peer, by-address, common-name |
+| 2 | =trust-env= | keep-variables |
+| 3, 4 | =silent-tls=, =silent-plain= | late, leak, thread |
+| 5 | =close-delimited= | no-close |
+| 6 | =gzip-bomb= | no-limit, any-coding |
+| 7 | =plain-limit= | no-limit, off-by-one |
+| 7 | =trailers= | no-cap, status-anywhere, odd-names (Dexador) |
+| 7 | =wire-octets= | no-cap, tight |
+| 7 | =heads-and-chunks= | any-chunk, any-head |
+| 8 | =redirect= | follow, follow-away |
+| 9 | =schemes= | open-protocols |
+| 10 | =proxy-env= | no-proxy-options |
+| 11 | =cancel= | no-cancel, late, leak, no-cleanup, no-turn |
+| 12 | =lisp-interrupt= | leak-context, leak-socket, interruptible, lost |
+| 13 | =two-workers= | leak-handle, leak-multi, leak-failed, skip-count, crosstalk, descriptor |
+| 14 | =lisp-version= | mute |
+
+* What was not asked of the two
+
+- =version=, =callback-condition= and =callback-unwind= are about C calling Lisp.
+  =lisp-version= and =lisp-interrupt= ask the same of a client in Lisp.
+- The plain call that blocks in C (=curl_easy_perform=) has no counterpart.
+
+* Where the adapters differ from the curl hop
+
+- A header field folded over two lines, a =Transfer-Encoding= other than =chunked= and a
+  response that is not HTTP/1 end the hop.
+- A URL with a character past ASCII, or whose host is not a plain name or address, is
+  refused; curl would convert an international name.
+- A chunk larger than the limit is refused when its size is read.
+- At most 20 interim heads are accepted, and 300 KiB of heads in all, as curl has it.
+- =deflate= means zlib's format only.
+- The connection is closed without TLS's closing alert.
+
+* Running it again
+
+The libraries are not in =ocicl.csv=. In a scratch directory under =.guix-env/=, with a
+copy of =ocicl.csv= extended by the digests below, run the pinned =ocicl install NAME
+</dev/null=, and move each system's directory to where the probes look. Without them a
+probe says "not run" and exits with 0.
+
+| Directory | System | Image |
+|-----------+--------+-------|
+| =.guix-env/drakma/ocicl/= | drakma-2.0.10 | =sha256:1a7ebb63648ddafb4f8dcd28291ee2c884ce7094752cc5830480da53f764df16= |
+| | puri-20260406-4bbab89 | =sha256:b803fb9444eaf2c7053812e19d342d4ce6a05fd1880fa3a2a2f824769a6d58d2= |
+| | chipz-20261226-4e2d5f7 | =sha256:728e692ac428060e49361b3b942994ba3d0d54c6b861b2f3bb814599f8f839f3= |
+| =.guix-env/dexador/ocicl/= | dexador-20261227-46ab208 | =sha256:1fba47a03ec3f28ab0df5df9b158562099c541b279997bd41b68698cee402978= |
+| | cl-cookie-20261221-f0697e6 | =sha256:2ebcadcc20c70f19ec5a166c1e8c5b794d567326092a76ae40abe1cdf81119e3= |
+| | trivial-mimes-20261218-306cc94 | =sha256:e7d11652b278f55685252f43113709a11dd2a13b17ef4bd97d17a9564154a4f1= |
+| | chipz-20261226-4e2d5f7 | as above |
+| =.guix-env/dexador-predecessor/ocicl/= | dexador-20260406-f068b40 | =sha256:2e1ffc553039088c4ef9d30dc34f6b436fcccfa911340eb50f42199cd235394a= |
+
+#+begin_example
+spikes/fetch-client/env sh -c 'SPIKE_CLIENT=drakma make spike NAME=fetch-client'
+spikes/fetch-client/env sh -c 'SPIKE_CLIENT=dexador make spike NAME=fetch-client'
+spikes/fetch-client/env sh -c 'SPIKE_CLIENT=dexador PROBE=dexador-faults make spike NAME=fetch-client'
+#+end_example

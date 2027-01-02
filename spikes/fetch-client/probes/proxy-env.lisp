@@ -7,6 +7,10 @@
 ;;;; The binding initializes curl at the first hop, so the probe only has to set the
 ;;;; variables before it.
 ;;;;
+;;;; A client in Lisp was loaded before this probe began. So its own default is set to
+;;;; the proxy as well, which is what Dexador makes of the variables when it is loaded
+;;;; after them. lisp-environment.lisp starts a process with them set.
+;;;;
 ;;;; SPIKE_BREAK=no-proxy-options sets CURLOPT_PROXY and CURLOPT_NOPROXY back to
 ;;;; NULL after the hop's own options, which is the hop without them: curl then
 ;;;; reads the environment.
@@ -44,13 +48,18 @@ options are set."
 
 (defun do-hop (url address port proxy &key ca-file)
   (set-proxy-variables! proxy)
-  (if (string= *break* "no-proxy-options")
-      (tweaked-hop url address port
-                   (lambda (handle)
-                     (set-option! handle :proxy nil)
-                     (set-option! handle :no-proxy nil))
-                   :ca-file ca-file)
-      (fetch-one-hop url address port :deadline 5 :ca-file ca-file :trace? t)))
+  (unless (curl?)
+    (funcall 'use-proxy! proxy))
+  (cond ((string/= *break* "no-proxy-options")
+         (fetch-one-hop url address port :deadline 5 :ca-file ca-file :trace? t))
+        ((curl?)
+         (tweaked-hop url address port
+                      (lambda (handle)
+                        (set-option! handle :proxy nil)
+                        (set-option! handle :no-proxy nil))
+                      :ca-file ca-file))
+        (t (let ((*spoiled* '(:proxy)))
+             (funcall 'client-alone url :limit 1000 :deadline 5 :ca-file ca-file)))))
 
 (defun try-hop (label url address port recorder proxy &key ca-file)
   "One hop with the variables set. True when it reached ADDRESS and PORT without
@@ -83,7 +92,8 @@ the recording proxy."
                         :address "127.0.0.4"))
   (let ((proxy (format nil "http://127.0.0.4:~D" (server-port recorder))))
     (set-proxy-variables! proxy)
-    (observe "curl is initialized already" *global-ready?*)
+    (when (curl?)
+      (observe "curl is initialized already" *global-ready?*))
     (observe "C getenv before the hops"
              (mapcar (lambda (name)
                        (list name (cffi:foreign-funcall "getenv" :string name :string)))

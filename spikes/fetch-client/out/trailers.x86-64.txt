@@ -6,13 +6,13 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("transfer-encoding" . "chunked"))
    body octets: 5
-   connected to: ("127.0.0.1" 39137)
+   connected to: ("127.0.0.1" 35447)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 0
    trailer lines the hop was given: 0
-   VmHWM growth, KiB: 704
+   VmHWM growth, KiB: 788
    malloc's growth at a trailer line, most, KiB (curl's own): 0
-   octets Lisp allocated, KiB: 36
+   octets Lisp allocated, KiB: 68
 
 == 16 MB of trailers: 4,000 lines of 4,000 octets
    failure: :TOO-LARGE
@@ -20,7 +20,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 40105)
+   connected to: ("127.0.0.1" 34903)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16000000
    trailer lines the hop was given: 5
@@ -32,7 +32,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 200
    headers: (("transfer-encoding" . "chunked"))
    body octets: 5
-   connected to: ("127.0.0.1" 45435)
+   connected to: ("127.0.0.1" 38147)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16384
    trailer lines the hop was given: 16
@@ -46,7 +46,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 45109)
+   connected to: ("127.0.0.1" 37333)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16385
    trailer lines the hop was given: 16
@@ -60,7 +60,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "more than 16384 octets of trailers"
    condition: NIL
    body octets delivered: 5
-   connected to: ("127.0.0.1" 36557)
+   connected to: ("127.0.0.1" 36607)
    used a proxy: NIL
    octets of trailers sent, final line excluded: 16000000
    trailer lines the hop was given: 5
@@ -72,7 +72,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    answer, status: 302
    headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 41581)
+   connected to: ("127.0.0.1" 41049)
    used a proxy: NIL
 
 == a Location, then HTTP/1.1: 100, HTTP/1.1 : 100
@@ -80,14 +80,14 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    headers: (("location" . "/next") ("http/1.1" . "100") ("http/1.1 " . "100")
              ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 33773)
+   connected to: ("127.0.0.1" 38363)
    used a proxy: NIL
 
 == a Location, then HTTP/x: y
    answer, status: 302
    headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
    body octets: 0
-   connected to: ("127.0.0.1" 33081)
+   connected to: ("127.0.0.1" 33453)
    used a proxy: NIL
 
 == conclusion

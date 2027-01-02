@@ -1,0 +1,55 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/lisp-reconnect.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+
+== the client with a plain stream, not judged
+   closed at once: (:ENDING (:ERROR DRAKMA::DRAKMA-SIMPLE-ERROR)
+                    :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed after the request: (:ENDING (:ERROR DRAKMA::DRAKMA-SIMPLE-ERROR)
+                              :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed in the head: (:ENDING (:ERROR END-OF-FILE) :CONNECTIONS-AT-A 1 :AT-B
+                        0 :ASKED NIL)
+   a head with a bad status line: (:ENDING (:ERROR DRAKMA:SYNTAX-ERROR)
+                                   :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad version: (:ENDING (:ERROR DRAKMA:SYNTAX-ERROR)
+                               :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad field name: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                  :AT-B 0 :ASKED NIL)
+   a head with a control character: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                     :AT-B 0 :ASKED NIL)
+   a length too large to be one: (:ENDING (:ERROR TYPE-ERROR) :CONNECTIONS-AT-A
+                                  1 :AT-B 0 :ASKED NIL)
+
+== the hop
+   closed at once: (:ENDING
+                    (:TRANSFER-FAILURE
+                     "Error in SB-POSIX:READ: Connection reset by peer (104)")
+                    :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed after the request: (:ENDING
+                              (:TRANSFER-FAILURE
+                               "the connection ended before the head did")
+                              :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   closed in the head: (:ENDING
+                        (:TRANSFER-FAILURE
+                         "the connection ended before the head did")
+                        :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad status line: (:ENDING
+                                   (:TRANSFER-FAILURE
+                                    "Status code in \"HTTP/1.1 20x OK\" is not an integer.")
+                                   :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad version: (:ENDING
+                               (:TRANSFER-FAILURE
+                                "Unknown protocol in \"HTTP/1.x 200 OK\".")
+                               :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+   a head with a bad field name: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                  :AT-B 0 :ASKED NIL)
+   a head with a control character: (:ENDING (:ANSWER 200) :CONNECTIONS-AT-A 1
+                                     :AT-B 0 :ASKED NIL)
+   a length too large to be one: (:ENDING
+                                  (:TOO-LARGE
+                                   "Content-Length is more than the limit")
+                                  :CONNECTIONS-AT-A 1 :AT-B 0 :ASKED NIL)
+
+== conclusion
+VERDICT 1 | pass | 8 ways to spoil the head or the connection: no name looked up, no second connection; the client given a plain stream connected elsewhere after 0 of them
+[exit status 0]

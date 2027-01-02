@@ -1,0 +1,79 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/dexador-faults.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== Predecessor's version
+   systems: ("dexador-20260406-f068b40" "cl-cookie-20261221-f0697e6"
+             "trivial-mimes-20261218-306cc94" "chipz-20261226-4e2d5f7")
+
+ 1. the address checked (127.0.0.2, server A) is not the one connected to
+   Dexador alone: (:ANSWER 200 (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (2)))
+   it asked the resolver for: ("answers-b.test")
+   connections at A, at B: (0 1)
+   the adapter: (:ANSWER 200 :OCTETS 2)
+   it asked the resolver for: NIL
+   connections at A, at B, in all: (1 1)
+
+ 2. a read timeout of 2 s, and a TLS peer that is silent after the handshake
+   silent over TLS, Dexador alone: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB
+                                    11420)
+   silent over TLS, the adapter: ((:DEADLINE "the deadline passed") :SECONDS
+                                  2.01 :PEAK-GREW-KIB 332)
+   the same over plain HTTP, Dexador alone: ((:ERROR SB-SYS:IO-TIMEOUT)
+                                             :SECONDS 2.01 :PEAK-GREW-KIB 32)
+   the same over plain HTTP, the adapter: ((:DEADLINE "the deadline passed")
+                                           :SECONDS 2.01 :PEAK-GREW-KIB 72)
+
+ 3. a body ended by the close of the connection, 5,000 octets
+   octets of the body, Dexador alone: FAST-HTTP.ERROR:INVALID-VERSION
+   ended by close, Dexador alone: ((:ERROR FAST-HTTP.ERROR:INVALID-VERSION)
+                                   :SECONDS 0.0 :PEAK-GREW-KIB 48)
+   ended by close, the adapter: ((:ANSWER 200 :OCTETS 5000) :SECONDS 0.0
+                                 :PEAK-GREW-KIB 112)
+   a body of three short lines, Dexador alone: FAST-HTTP.ERROR:INVALID-VERSION
+   connections that took: 1
+
+ 4. the size: 256 MiB of text, in gzip, for a caller that wants 1 MiB
+   a bomb, Dexador alone: ((:ANSWER 200 (SIMPLE-ARRAY CHARACTER (268435456)))
+                           :SECONDS 2.6 :PEAK-GREW-KIB 1312112)
+   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.01 :PEAK-GREW-KIB 2696)
+
+== Current's version
+   systems: ("dexador-20261227-46ab208" "cl-cookie-20261221-f0697e6"
+             "trivial-mimes-20261218-306cc94" "chipz-20261226-4e2d5f7")
+
+ 1. the address checked (127.0.0.2, server A) is not the one connected to
+   Dexador alone: (:ANSWER 200 (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (2)))
+   it asked the resolver for: ("answers-b.test")
+   connections at A, at B: (0 1)
+   the adapter: (:ANSWER 200 :OCTETS 2)
+   it asked the resolver for: NIL
+   connections at A, at B, in all: (1 1)
+
+ 2. a read timeout of 2 s, and a TLS peer that is silent after the handshake
+   silent over TLS, Dexador alone: (:NOT-BACK :SECONDS 12.0 :PEAK-GREW-KIB
+                                    11480)
+   silent over TLS, the adapter: ((:DEADLINE "the deadline passed") :SECONDS
+                                  2.0 :PEAK-GREW-KIB 220)
+   the same over plain HTTP, Dexador alone: ((:ERROR SB-SYS:IO-TIMEOUT)
+                                             :SECONDS 2.0 :PEAK-GREW-KIB 40)
+   the same over plain HTTP, the adapter: ((:DEADLINE "the deadline passed")
+                                           :SECONDS 2.0 :PEAK-GREW-KIB 72)
+
+ 3. a body ended by the close of the connection, 5,000 octets
+   octets of the body, Dexador alone: 5000
+   ended by close, Dexador alone: ((:ANSWER 200
+                                    (SIMPLE-ARRAY CHARACTER (5000)))
+                                   :SECONDS 0.0 :PEAK-GREW-KIB 76)
+   ended by close, the adapter: ((:ANSWER 200 :OCTETS 5000) :SECONDS 0.0
+                                 :PEAK-GREW-KIB 112)
+   a body of three short lines, Dexador alone: "one
+two
+three
+"
+   connections that took: 1
+
+ 4. the size: 256 MiB of text, in gzip, for a caller that wants 1 MiB
+   a bomb, Dexador alone: ((:ANSWER 200 (SIMPLE-ARRAY CHARACTER (268435456)))
+                           :SECONDS 2.56 :PEAK-GREW-KIB 1312004)
+   a bomb, the adapter: ((:TOO-LARGE NIL) :SECONDS 0.01 :PEAK-GREW-KIB 3452)
+[exit status 0]

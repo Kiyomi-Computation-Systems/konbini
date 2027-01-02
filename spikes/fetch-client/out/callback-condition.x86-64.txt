@@ -6,7 +6,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 10000 bytes"
    condition: "planted in the WRITE callback"
    body octets delivered: 10000
-   connected to: ("127.0.0.1" 46583)
+   connected to: ("127.0.0.1" 40319)
    used a proxy: NIL
    times the fault was signalled: 1
    the hop carries the very condition signalled: T
@@ -21,7 +21,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "client returned ERROR on write of 17 bytes"
    condition: "planted in the HEADER callback"
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46583)
+   connected to: ("127.0.0.1" 40319)
    used a proxy: NIL
    times the fault was signalled: 1
    the hop carries the very condition signalled: T
@@ -36,7 +36,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    curl's message: "Callback aborted"
    condition: "planted in the PROGRESS callback"
    body octets delivered: 0
-   connected to: ("127.0.0.1" 46583)
+   connected to: ("127.0.0.1" 40319)
    used a proxy: NIL
    times the fault was signalled: 1
    the hop carries the very condition signalled: T

@@ -14,6 +14,8 @@
 ;;;;
 ;;;; What is counted is what curl's debug callback is given. It is set for every hop,
 ;;;; and the last part measures what that costs on a large body.
+;;;; For a client in Lisp what is counted is what the adapter reads, TLS taken off, and
+;;;; there is no callback whose cost could be measured.
 ;;;;
 ;;;; To watch the verdict fail, set SPIKE_BREAK:
 ;;;;   no-cap   nothing is counted against a cap, as the hop was before it had one
@@ -243,7 +245,8 @@ that holds the octet and its end, and an empty stored block. Seven octets."
       (observe (format nil "came back whole, early size check ~:[off~;on~]" early?)
                (whole? "an honest body of octets that do not compress, as gzip sends it"
                        (gzip-of-body) early?)))
-    (observe-cost!))
+    (when (curl?)
+      (observe-cost!)))
   (section "conclusion")
   (verdict 7
            (if (or not-stopped refused) :fail :pass)

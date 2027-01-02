@@ -1,0 +1,27 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/saved-core.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+
+== the build
+   exit code of the build: 0
+   what it printed of its hop: "   before the save: a hop, and curl initialized: ((:ANSWER 200) NIL)"
+   octets of the executable: 57548856
+
+== the run, in a new process
+   exit code: 0
+   the library SBCL opened again, by the name CFFI gave it: "libssl.so.3"
+   its version: "OpenSSL 3.5.7 9 Jun 2026"
+   believed curl initialized as it started: NIL
+   variables set as it started: ("SSL_CERT_FILE" "SSL_CERT_DIR" "SSLKEYLOGFILE")
+   variables set after the hops: NIL
+   a server :ca-file vouches for, one the environment does, the first again: ((:ANSWER
+                                                                               200)
+                                                                              (:TLS-FAILURE
+                                                                               NIL)
+                                                                              (:ANSWER
+                                                                               200))
+   a file of TLS keys was written: NIL
+
+== conclusion
+   a saved executable: "pass: the library opened again and initialized, the variables removed, the hops as they should be"
+[exit status 0]

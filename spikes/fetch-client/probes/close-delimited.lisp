@@ -5,8 +5,14 @@
 ;;;; connection that was cut can be told from one that was closed.
 ;;;;
 ;;;; This is the worked probe of GUIDE.org.
+;;;;
+;;;; SPIKE_BREAK=no-close, for a client in Lisp, takes a body without a length for an
+;;;; empty one.
 
 (in-package #:fetch-client)
+
+(when (equal "no-close" (uiop:getenv "SPIKE_BREAK"))
+  (setf *spoiled* '(:no-close)))
 
 (defparameter *fill* 200000)
 (defparameter *tail* "the last octets before the close")
@@ -76,4 +82,4 @@
   (sleep 0.5)
   (stop-server! server)
   (observe-ending "cut: the server was killed" (sb-thread:join-thread hop)))
-(observe "what this shows" "without TLS a body like this that was cut short is an answer like any other; over TLS curl reports the cut")
+(observe "what this shows" "without TLS a body like this that was cut short is an answer like any other; over TLS the cut is reported")

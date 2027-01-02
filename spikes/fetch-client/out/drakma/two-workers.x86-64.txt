@@ -1,0 +1,78 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/two-workers.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== plain HTTP, 2 workers, 1,000 requests each
+   a run to warm up, requests a worker: 20
+   requests 40, malloc 2322676, rss-kib 73944, peak-kib 238240, descriptors 13, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   before: (:REQUESTS 0 :MALLOC 2243913 :RSS-KIB 73052 :PEAK-KIB 238240
+            :DESCRIPTORS 13 :THREADS 2)
+   requests 200, malloc 2338301, rss-kib 73812, peak-kib 238240, descriptors 13, threads 4
+   requests 400, malloc 2368727, rss-kib 73844, peak-kib 238240, descriptors 13, threads 4
+   requests 600, malloc 2376887, rss-kib 73844, peak-kib 238240, descriptors 13, threads 4
+   requests 800, malloc 2381993, rss-kib 73908, peak-kib 238240, descriptors 13, threads 4
+   requests 1000, malloc 2387232, rss-kib 73816, peak-kib 238240, descriptors 13, threads 4
+   requests 1200, malloc 2397370, rss-kib 73812, peak-kib 238240, descriptors 13, threads 4
+   requests 1400, malloc 2399258, rss-kib 73844, peak-kib 238240, descriptors 13, threads 4
+   requests 1600, malloc 2402791, rss-kib 73928, peak-kib 238240, descriptors 13, threads 4
+   requests 1800, malloc 2403792, rss-kib 73964, peak-kib 238240, descriptors 13, threads 4
+   requests 2000, malloc 2404237, rss-kib 73872, peak-kib 238240, descriptors 13, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   after, the threads gone: (:REQUESTS 2000 :MALLOC 2243868 :RSS-KIB 73076
+                             :PEAK-KIB 238240 :DESCRIPTORS 13 :THREADS 2)
+   malloc's growth from before to after, octets: -45
+   the same, octets a request: -0.0225
+   malloc's growth from the first pause to the last, octets: 65936
+   resident memory's growth over the second half, KiB: 56
+   created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
+   endings of one: ((:ANSWER . 643) (:DEADLINE . 142)
+                    (:REFUSED-CERTIFICATE . 43) (:REFUSED-CONNECTION . 43)
+                    (:REFUSED-SCHEME . 43) (:TOO-LARGE-BY-CALLBACK . 43)
+                    (:TOO-LARGE-BY-CURL . 43))
+   endings not planned, the first five: NIL
+   endings of two: ((:ANSWER . 643) (:DEADLINE . 142)
+                    (:REFUSED-CERTIFICATE . 43) (:REFUSED-CONNECTION . 43)
+                    (:REFUSED-SCHEME . 43) (:TOO-LARGE-BY-CALLBACK . 43)
+                    (:TOO-LARGE-BY-CURL . 43))
+   endings not planned, the first five: NIL
+   checks: (("descriptors" . T) ("threads" . T) ("handles and lists" . T)
+            ("foreign memory" . T) ("endings" . T))
+   one: connections, requests, its own requests, planned: (744 744 744 744)
+   two: connections, requests, its own requests, planned: (744 744 744 744)
+
+== TLS, 2 workers, 200 requests each
+   a run to warm up, requests a worker: 20
+   requests 40, malloc 2390868, rss-kib 74020, peak-kib 238240, descriptors 15, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   before: (:REQUESTS 0 :MALLOC 2243898 :RSS-KIB 73172 :PEAK-KIB 238240
+            :DESCRIPTORS 15 :THREADS 2)
+   requests 40, malloc 2396447, rss-kib 73852, peak-kib 238240, descriptors 15, threads 4
+   requests 80, malloc 2409712, rss-kib 73948, peak-kib 238240, descriptors 15, threads 4
+   requests 120, malloc 2414645, rss-kib 73984, peak-kib 238240, descriptors 15, threads 4
+   requests 160, malloc 2416786, rss-kib 73864, peak-kib 238240, descriptors 15, threads 4
+   requests 200, malloc 2419150, rss-kib 73888, peak-kib 238240, descriptors 15, threads 4
+   requests 240, malloc 2428354, rss-kib 73972, peak-kib 238240, descriptors 15, threads 4
+   requests 280, malloc 2431715, rss-kib 73936, peak-kib 238240, descriptors 15, threads 4
+   requests 320, malloc 2432400, rss-kib 73900, peak-kib 238240, descriptors 15, threads 4
+   requests 360, malloc 2433586, rss-kib 73928, peak-kib 238240, descriptors 15, threads 4
+   requests 400, malloc 2433905, rss-kib 74020, peak-kib 238240, descriptors 15, threads 4
+   how the threads ended: (:FINISHED :FINISHED)
+   after, the threads gone: (:REQUESTS 400 :MALLOC 2243898 :RSS-KIB 73164
+                             :PEAK-KIB 238240 :DESCRIPTORS 15 :THREADS 2)
+   malloc's growth from before to after, octets: 0
+   the same, octets a request: 0.0
+   malloc's growth from the first pause to the last, octets: 37458
+   resident memory's growth over the second half, KiB: 132
+   created less cleaned up: (:HANDLES 0 :MULTIS 0 :LISTS 0)
+   endings of one: ((:ANSWER . 127) (:DEADLINE . 28) (:REFUSED-CERTIFICATE . 9)
+                    (:REFUSED-CONNECTION . 9) (:REFUSED-SCHEME . 9)
+                    (:TOO-LARGE-BY-CALLBACK . 9) (:TOO-LARGE-BY-CURL . 9))
+   endings not planned, the first five: NIL
+   endings of two: ((:ANSWER . 127) (:DEADLINE . 28) (:REFUSED-CERTIFICATE . 9)
+                    (:REFUSED-CONNECTION . 9) (:REFUSED-SCHEME . 9)
+                    (:TOO-LARGE-BY-CALLBACK . 9) (:TOO-LARGE-BY-CURL . 9))
+   endings not planned, the first five: NIL
+   checks: (("descriptors" . T) ("threads" . T) ("handles and lists" . T)
+            ("foreign memory" . T) ("endings" . T))
+VERDICT 13 | pass | 2 x 1,000 plain: nothing left, nothing crossed; 2 x 200 TLS: nothing left, nothing crossed; 2372 sockets created, 2372 cleaned up; 488 TLS contexts created, 488 cleaned up
+[exit status 0]

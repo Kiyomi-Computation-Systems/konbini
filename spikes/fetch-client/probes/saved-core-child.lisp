@@ -22,10 +22,12 @@
     (let ((ready? *global-ready?*)
           (before (names-set))
           (library (sb-alien::shared-object-namestring
-                    (find "libcurl" sb-sys:*shared-objects*
+                    (find (if (curl?) "libcurl" "libssl") sb-sys:*shared-objects*
                           :key #'sb-alien::shared-object-namestring :test #'search))))
       (format t "~&RESULT ~S~%"
-              (list :library-opened-again library :version (curl-version)
+              (list :library-opened-again library :version (if (curl?)
+                                 (curl-version)
+                                 (cffi:foreign-funcall "OpenSSL_version" :int 0 :string))
                     :initialized-at-the-start ready? :variables-set-before before
                     :endings (mapcar (lambda (server)
                                        (destructuring-bind (address port)

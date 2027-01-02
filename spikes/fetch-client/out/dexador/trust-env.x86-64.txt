@@ -1,0 +1,50 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/trust-env.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+   curl: "libcurl/8.20.0 GnuTLS/3.8.13 zlib/1.3.1 zstd/1.5.6 libidn2/2.3.8 libpsl/0.21.5 nghttp2/1.69.0 mit-krb5/1.21"
+
+== no :ca-file
+   :ca-file NIL, no variable set: ((:TLS-FAILURE
+                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X1DCD8E90) (SSL_get_error: 1). ERR_print_errors(): 00B69FC3067C0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
+   what curl says it trusts: NIL
+   :ca-file NIL, SSL_CERT_FILE names the server's authority: ((:TLS-FAILURE
+                                                               "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X1C677E90) (SSL_get_error: 1). ERR_print_errors(): 00E63F97C0750000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
+   the same, raw: ((:ANSWER 200) :STILL-SET ("SSL_CERT_FILE"))
+
+== another authority in the environment; :ca-file is not the one that signed
+   SSL_CERT_FILE names the authority that signed: ((:TLS-FAILURE
+                                                    "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X343799A0) (SSL_get_error: 1). ERR_print_errors(): 0006F95DE57D0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
+   SSL_CERT_FILE, and a server :ca-file did sign: ((:ANSWER 200))
+   raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
+                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X208F0AE0) (SSL_get_error: 1). ERR_print_errors(): 005694C4A47A0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
+                                                :STILL-SET ("SSL_CERT_FILE"))
+   SSL_CERT_DIR names the authority that signed: ((:TLS-FAILURE
+                                                   "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X38D3E9A0) (SSL_get_error: 1). ERR_print_errors(): 005624CB5C740000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
+   SSL_CERT_DIR, and a server :ca-file did sign: ((:ANSWER 200))
+   raw: the certificate :ca-file did not sign: ((:TLS-FAILURE
+                                                 "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X02A86A20) (SSL_get_error: 1). ERR_print_errors(): 00C656BA69780000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
+                                                :STILL-SET ("SSL_CERT_DIR"))
+
+== SSLKEYLOGFILE
+   SSLKEYLOGFILE set: ((:ANSWER 200) :LINES-OF-KEYS-WRITTEN NIL)
+   the same, raw: ((:ANSWER 200) :STILL-SET ("SSLKEYLOGFILE")
+                   :LINES-OF-KEYS-WRITTEN NIL)
+
+== observations: variables the binding leaves alone
+   CURL_CA_BUNDLE names the authority that signed, :ca-file does not: ((:TLS-FAILURE
+                                                                        "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X3AB259A0) (SSL_get_error: 1). ERR_print_errors(): 0036D2285A7C0000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY"))
+   GNUTLS_SYSTEM_PRIORITY_FILE names a file that disables TLS 1.2 and 1.3: ((:ANSWER
+                                                                             200))
+   GNUTLS_DEBUG_LEVEL is 9: ((:ANSWER 200) :LINES-GNUTLS-PRINTED 6)
+
+== every name curl and its libraries ask getenv for, from curl_global_init on
+   names: ("OPENSSL_CONF" "SSL_CERT_DIR" "SSL_CERT_FILE")
+VERDICT 2 | pass | only the given anchors count, whatever SSL_CERT_FILE and SSL_CERT_DIR say; with none a private authority is refused; SSLKEYLOGFILE writes nothing
+[exit status 0]

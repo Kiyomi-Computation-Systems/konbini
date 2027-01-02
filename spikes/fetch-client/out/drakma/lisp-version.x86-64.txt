@@ -1,0 +1,18 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/lisp-version.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+
+== what can be asked
+   SPIKE_BREAK: NIL
+   the client's version, from its ASDF system: "2.0.10"
+   the systems the project does not pin: ("drakma-2.0.10"
+                                          "puri-20260406-4bbab89"
+                                          "chipz-20261226-4e2d5f7")
+   OpenSSL_version: "OpenSSL 3.5.7 9 Jun 2026"
+   the openssl command of this environment: "OpenSSL 3.5.7 9 Jun 2026 (Library: OpenSSL 3.5.7 9 Jun 2026)"
+   cl+ssl, usocket, chunga, flexi-streams: ("cl-plus-ssl-20261219-7e2df33"
+                                            "usocket-0.9.0"
+                                            "chunga-20250814-1310e96"
+                                            "flexi-streams-20240503-4951d57")
+   the libraries mapped: ("libcrypto.so.3" "libssl.so.3")
+VERDICT 14 | pass | drakma 2.0.10, TLS library OpenSSL 3.5.7 9 Jun 2026
+[exit status 0]

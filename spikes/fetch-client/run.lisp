@@ -12,6 +12,12 @@
 ;;;; its output directly, saving nothing:
 ;;;;
 ;;;;   spikes/fetch-client/env sh -c 'PROBE=close-delimited make spike NAME=fetch-client'
+;;;;
+;;;; SPIKE_CLIENT names the client: curl, when it is not set, drakma or dexador. Both
+;;;; forms take it. What the probes print for the last two is saved to
+;;;; out/<client>/<probe>.<machine>.txt, and COMPARISON.org quotes those files:
+;;;;
+;;;;   spikes/fetch-client/env sh -c 'SPIKE_CLIENT=drakma make spike NAME=fetch-client'
 
 (require "asdf")
 (require "sb-posix")
@@ -21,6 +27,33 @@
 (defparameter *here* (uiop:pathname-directory-pathname *load-truename*))
 (defparameter *root* (uiop:pathname-parent-directory-pathname
                       (uiop:pathname-parent-directory-pathname *here*)))
+
+(defparameter *client*
+  (let ((name (uiop:getenv "SPIKE_CLIENT")))
+    (cond ((member name '(nil "" "curl") :test #'equal) "curl")
+          ((member name '("drakma" "dexador") :test #'string=) name)
+          (t (format t "SPIKE_CLIENT is ~A, not curl, drakma or dexador.~%" name)
+             (uiop:quit 2)))))
+
+(defun curl? () (string= "curl" *client*))
+
+(defparameter *curl-only*
+  '(("version" . "asks libcurl for its version: lisp-version asks the client")
+    ("callback-condition" . "C calls nothing of a client in Lisp: lisp-interrupt")
+    ("callback-unwind" . "the same")
+    ("drakma-chosen-address" . "the first look at Drakma, without the adapter")
+    ("drakma-chosen-address-tls" . "the same")
+    ("drakma-silent-tls" . "the same"))
+  "Probes with nothing to ask of a client in Lisp, and why.")
+
+(defun skip-reason (probe)
+  "Why PROBE is not run for this client, or NIL."
+  (cond ((curl?)
+         (and (or (uiop:string-prefix-p "lisp-" probe) (string= "dexador-faults" probe))
+              "for a client in Lisp"))
+        ((and (string= "dexador-faults" probe) (string/= "dexador" *client*))
+         "about Dexador")
+        (t (cdr (assoc probe *curl-only* :test #'string=)))))
 
 (defparameter *cases*
   '((1 "chosen address" "chosen-address" "url-and-netrc")
@@ -41,15 +74,37 @@
 give a verdict on it, so that one that stops early and quietly is noticed. Nothing
 takes a case off this list. A probe not named here may give a verdict too.")
 
+(defun cases-of-client ()
+  "The same cases. For a client in Lisp, 12 and 14 have probes that ask the same of it,
+and 1 and 7 one more each."
+  (if (curl?)
+      *cases*
+      (mapcar (lambda (entry)
+                (destructuring-bind (number title . required) entry
+                  (case number
+                    (1 (list* number title "lisp-reconnect" required))
+                    (7 (list* number title "heads-and-chunks" required))
+                    (12 (list number "condition or interrupt in the hop" "lisp-interrupt"))
+                    (14 (list number title "lisp-version"))
+                    (t entry))))
+              *cases*)))
+
 ;;; Every file in probes/ is a probe, so a builder adds one file and edits
 ;;; none. The exceptions: common.lisp, and <name>-child.lisp, which a probe
 ;;; starts itself.
-(defparameter *probes*
+(defparameter *all-probes*
   (sort (remove-if (lambda (name)
                      (or (string= "common" name) (uiop:string-suffix-p name "-child")))
                    (mapcar #'pathname-name
                            (directory (merge-pathnames "probes/*.lisp" *here*))))
         #'string<))
+
+(defparameter *probes* (remove-if #'skip-reason *all-probes*))
+
+(defun print-skipped ()
+  (format t "~&probes not run for ~A:~%" *client*)
+  (dolist (probe (remove-if-not #'skip-reason *all-probes*))
+    (format t "  ~A (~A)~%" probe (skip-reason probe))))
 
 ;;; Scratch files, throwaway private keys among them, live under out/tmp/. A probe
 ;;; deletes its own; those of one that was killed go with the directory the runner
@@ -120,12 +175,17 @@ home directory, and the repository is public."
 
 (defun run-probe (probe)
   "Run PROBE, save its output, and return its PROBE-RUN."
-  (let ((out (merge-pathnames (format nil "out/~A.~(~A~).txt" probe (machine-type)) *here*)))
+  (let ((out (merge-pathnames (format nil "out/~:[~A/~;~*~]~A.~(~A~).txt"
+                                      (curl?) *client* probe (machine-type)) *here*)))
     (ensure-directories-exist out)
     (format t "~&probe ~A ... " probe)
     (finish-output)
     (with-open-file (stream out :direction :output :if-exists :supersede)
-      (format stream "$ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/~A.lisp~%" probe))
+      (format stream "$ ~:[SPIKE_CLIENT=~A ~;~*~]scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/~A.lisp~%"
+              (curl?) *client* probe)
+      (unless (curl?)
+        (format stream "[~A. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]~%"
+                *client*)))
     (let ((status (nth-value 2 (uiop:run-program (probe-command probe)
                                                  :output out :if-output-exists :append
                                                  :error-output :output
@@ -152,7 +212,7 @@ home directory, and the repository is public."
 (defun cases-without-verdict (statuses)
   "The numbers of the cases whose status is :NO-VERDICT."
   (remove nil (mapcar (lambda (entry status) (and (eq :no-verdict status) (car entry)))
-                      *cases* statuses)))
+                      (cases-of-client) statuses)))
 
 (defun print-table (verdicts)
   "The table, and the count of cases that did not pass."
@@ -173,7 +233,7 @@ home directory, and the repository is public."
                                         own)
                                 silent)
                         status)))
-                  *cases*)))
+                  (cases-of-client))))
     (format t "~&~D pass, ~D fail, ~D without a verdict~@[: cases ~{~D~^, ~}~]~%"
             (count :pass statuses) (count :fail statuses) (count :no-verdict statuses)
             (cases-without-verdict statuses))
@@ -204,7 +264,8 @@ home directory, and the repository is public."
                     (make-run-scratch!)
                     (unwind-protect (mapcar #'run-probe *probes*)
                       (delete-scratch! *all-scratch*)))))
-        (format t "~&~%| case | what | verdict | why |~%")
+        (format t "~&~%client: ~A~%| case | what | verdict | why |~%" *client*)
         (let ((not-passed (print-table (alexandria:mappend #'probe-run-verdicts runs)))
               (bad (print-bad-endings runs)))
+          (print-skipped)
           (uiop:quit (if (= 0 not-passed bad) 0 1))))))

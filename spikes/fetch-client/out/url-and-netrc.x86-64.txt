@@ -76,7 +76,7 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    http://a@b@good.test/: (:REFUSED-USERINFO
                            "URL rejected: Credentials was passed in the URL when prohibited")
 
-== the host curl would take if userinfo were not refused
+== the host the client would take if userinfo were not refused
    http://good.test\@evil.test/: (200 :HOST "evil.test")
    http://good.test;@evil.test/: (200 :HOST "evil.test")
    http://a@b@good.test/: (:REFUSED-URL "URL rejected: Bad hostname")
@@ -101,11 +101,12 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    Authorization fields: NIL
    X-From-Curlrc fields: NIL
    requests: 20
+   .netrc was opened: NIL
 
 == control: CURLOPT_NETRC is CURL_NETRC_OPTIONAL
    http://good.test/: (200 :HOST "good.test")
    Authorization fields: ("Basic bmV0cmMtdXNlcjpuZXRyYy13b3Jk")
 
 == conclusion
-VERDICT 1 | pass | URLs with userinfo: nine refused, nothing sent; 20 requests, none with credentials though HOME has a .netrc for the host (control sent them)
+VERDICT 1 | pass | URLs with userinfo: nine refused, nothing sent; 20 requests, none with credentials though HOME has a .netrc for the host (control passed)
 [exit status 0]

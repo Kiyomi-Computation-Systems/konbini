@@ -1,0 +1,66 @@
+$ SPIKE_CLIENT=dexador scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/chosen-address-tls.lisp
+[dexador. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: ""
+
+== a certificate for the name, on the chosen address
+   server's default certificate: "for other.test"
+   URL: "https://site.test:46131/"
+   answer, status: 200
+   connected to: ("127.0.0.2" 46131)
+   trace lines about the address and the certificate: NIL
+   server logged: ("Hostname in TLS extension: \"site.test\"")
+
+== a certificate for another name
+   URL: "https://site.test:35485/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled.")
+   connected to: ("127.0.0.2" 35485)
+   trace lines about the address and the certificate: NIL
+   server received request lines: NIL
+
+== a certificate for the name from an untrusted authority
+   URL: "https://site.test:39001/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X1D1D8420) (SSL_get_error: 1). ERR_print_errors(): 00D6EE4E4C790000:error:0A000086:SSL routines:tls_post_process_server_certificate:certificate verify failed:ssl/statem/statem_clnt.c:2124:
+SSL_get_verify_result: 20 X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY")
+   connected to: ("127.0.0.2" 39001)
+   trace lines about the address and the certificate: NIL
+   server received request lines: NIL
+
+== a certificate for the chosen address (CN and SAN), not the name
+   URL: "https://site.test:41813/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "Condition CL+SSL::UNABLE-TO-MATCH-COMMON-NAME was signalled.")
+   connected to: ("127.0.0.2" 41813)
+   trace lines about the address and the certificate: NIL
+   server received request lines: NIL
+
+== a certificate for another name whose common name is this one
+   URL: "https://site.test:39261/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "verify: no alternative name of the certificate is site.test")
+   connected to: ("127.0.0.2" 39261)
+   trace lines about the address and the certificate: NIL
+   server received request lines: NIL
+VERDICT 2 | pass | the certificate for the name is accepted on 127.0.0.2; the server was sent the name for SNI; a certificate for another name is refused; a certificate from an untrusted authority is refused; a certificate that names only the chosen address is refused; a certificate whose alternative name is another and whose common name is this one is refused
+
+== not part of the verdict: CN is the name, the only SAN is the chosen address
+   URL: "https://site.test:33047/"
+   failure: :TLS-FAILURE
+   curl's code and message: (NIL
+                             "verify: no alternative name of the certificate is site.test")
+   connected to: ("127.0.0.2" 33047)
+   trace lines about the address and the certificate: NIL
+
+== not part of the verdict: a trailing dot on the name
+   server's default certificate: "for other.test"
+   URL: "https://site.test.:42787/"
+   answer, status: 200
+   connected to: ("127.0.0.2" 42787)
+   trace lines about the address and the certificate: NIL
+   server logged: ("Hostname in TLS extension: \"site.test\"")
+[exit status 0]

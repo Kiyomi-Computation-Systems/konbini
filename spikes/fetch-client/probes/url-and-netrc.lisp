@@ -9,6 +9,11 @@
 ;;;; process has a .netrc for the host, and nothing from a .curlrc in HOME or CURL_HOME
 ;;;; is sent. A control shows that curl does read that .netrc when it is told to.
 ;;;;
+;;;; A client in Lisp has nothing that reads .netrc, so there is no such control for it.
+;;;; An inotify watch takes its place: the file is not opened while the requests are
+;;;; made, and the watch is seen to fire when the probe reads it. The break netrc has
+;;;; the probe read it meanwhile.
+;;;;
 ;;;; To watch the verdict fail, set SPIKE_BREAK:
 ;;;;   netrc     curl may read .netrc (CURLOPT_NETRC is CURL_NETRC_OPTIONAL)
 ;;;;   userinfo  curl may take a user name from the URL
@@ -19,9 +24,28 @@
 
 (defun netrc-on! (handle) (set-option! handle :netrc 1))
 
+(when (equal *break* "userinfo")
+  (setf *spoiled* '(:userinfo)))
+
 (setf *tweak* (cond ((equal *break* "netrc") #'netrc-on!)
                     ((equal *break* "userinfo")
                      (lambda (handle) (set-option! handle :disallow-userinfo 0)))))
+
+;;; Was .netrc opened? As in schemes.lisp.
+
+(defun watch-file! (path)
+  (let ((descriptor (cffi:foreign-funcall "inotify_init1" :int #x800 :int))) ; IN_NONBLOCK
+    (cffi:foreign-funcall "inotify_add_watch" :int descriptor :string path
+                                              :uint32 #x21 :int) ; IN_ACCESS | IN_OPEN
+    descriptor))
+
+(defun touched? (descriptor)
+  (cffi:with-foreign-object (buffer :uint8 4096)
+    (serapeum:nlet drain ((seen? nil))
+      (if (plusp (cffi:foreign-funcall "read" :int descriptor :pointer buffer
+                                              :size 4096 :long))
+          (drain t)
+          seen?))))
 
 ;;; A home directory with both files. curl's command reads CURL_HOME first.
 
@@ -34,6 +58,9 @@
 (write-octets-file! "home/.curlrc"
                     (format nil "header = \"X-From-Curlrc: 1\"~%user = \"curlrc-user:word\"~%"))
 (mapc (lambda (name) (sb-posix:setenv name (namestring *home*) 1)) '("HOME" "CURL_HOME"))
+
+(defparameter *netrc-path* (namestring (scratch-file "home/.netrc")))
+(defparameter *netrc-watch* (watch-file! *netrc-path*))
 
 (defun wide (text)
   "TEXT with its first letter as the full-width form of it."
@@ -150,11 +177,12 @@
                               (eq :refused-userinfo (failure-kind outcome))
                               (null lines))))
                      *with-userinfo*)))
-    (section "the host curl would take if userinfo were not refused")
+    (section "the host the client would take if userinfo were not refused")
     (with-server (other (start-scripted-server!
                          `((:await-request)
                            (:send ,(http-head "HTTP/1.1 200 OK" "Content-Length: 0")))))
-      (let ((*tweak* (lambda (handle) (set-option! handle :disallow-userinfo 0))))
+      (let ((*tweak* (lambda (handle) (set-option! handle :disallow-userinfo 0)))
+            (*spoiled* '(:userinfo)))
         (try-url! other "http://good.test\\@evil.test/")
         (try-url! other "http://good.test;@evil.test/")
         (try-url! other "http://a@b@good.test/")))
@@ -166,17 +194,26 @@
           (curlrc (observe "X-From-Curlrc fields" (new-fields server 0 "X-From-Curlrc")))
           (requests (observe "requests" (length (server-lines server "REQUEST"))))
           (seen (length (server-log server))))
-      (section "control: CURLOPT_NETRC is CURL_NETRC_OPTIONAL")
-      (let ((*tweak* #'netrc-on!))
-        (try-url! server "http://good.test/"))
-      (let ((control (observe "Authorization fields" (new-fields server seen "Authorization"))))
+      (when (and (not (curl?)) (equal *break* "netrc"))
+        (uiop:read-file-string *netrc-path*))
+      (let* ((opened? (observe ".netrc was opened" (touched? *netrc-watch*)))
+             (control
+               (cond ((curl?)
+                      (section "control: CURLOPT_NETRC is CURL_NETRC_OPTIONAL")
+                      (let ((*tweak* #'netrc-on!))
+                        (try-url! server "http://good.test/"))
+                      (observe "Authorization fields" (new-fields server seen "Authorization")))
+                     (t (section "control: the watch on .netrc")
+                        (uiop:read-file-string *netrc-path*)
+                        (and (observe "opened, after the probe read it" (touched? *netrc-watch*))
+                             (not opened?))))))
         (section "conclusion")
         (verdict 1
                  (if (and (null not-refused) (null credentials) (null curlrc)
                           (plusp requests) control)
                      :pass
                      :fail)
-                 (format nil "URLs with userinfo: ~A; ~D requests, ~:[SOME with credentials or a field of .curlrc~;none with credentials~] though HOME has a .netrc for the host (control ~:[read nothing~;sent them~])"
+                 (format nil "URLs with userinfo: ~A; ~D requests, ~:[SOME with credentials or a field of .curlrc~;none with credentials~] though HOME has a .netrc for the host (control ~:[FAILED~;passed~])"
                          (if not-refused
                              (format nil "NOT refused: ~{~A~^, ~}" not-refused)
                              (format nil "~R refused, nothing sent" (length *with-userinfo*)))

@@ -93,8 +93,69 @@ the list takes."
     (write-string "5" stream))
   (peak-memory))
 
+;;; The transport. SPIKE_CLIENT is read here and nowhere else.
+
+(defparameter *client*
+  (let ((name (or (uiop:getenv "SPIKE_CLIENT") "")))
+    (cond ((member name '("" "curl") :test #'string=) :curl)
+          ((string= name "drakma") :drakma)
+          ((string= name "dexador") :dexador)
+          (t (format t "SPIKE_CLIENT is ~S; it may be curl, drakma or dexador~%" name)
+             (uiop:quit 2))))
+  "The client under FETCH-ONE-HOP.")
+
+(defun curl? () (eq :curl *client*))
+
+(defvar *spoiled* '()
+  "For the probes: keywords, each a rule that the adapter of a client in Lisp is to
+leave out, to see a verdict fail. The curl hop has *TWEAK*.")
+
+(defun spoiled? (rule) (and (member rule *spoiled*) t))
+
+(defun client-directories (directory names instead)
+  "The restored directory of each of NAMES, or NIL in its place. INSTEAD is a list of
+a name and the directory to find that one in."
+  (mapcar (lambda (name)
+            (first (directory
+                    (merge-pathnames
+                     (format nil "../../.guix-env/~A/ocicl/~A-*/"
+                             (or (cdr (assoc name instead :test #'string=)) directory) name)
+                     *spike-directory*))))
+          names))
+
+(defvar *client-directories* '() "Where the systems the project does not pin came from.")
+
+(defun load-client! (system directory names &key instead)
+  "Load SYSTEM, with NAMES, which ocicl.csv does not pin, from .guix-env/DIRECTORY/.
+They are restored there by hand (COMPARISON.org says how). When one is missing, say so
+and end the process with status 0, so that the probe prints no verdict and is not taken
+for a crash. Everything else is what ocicl.csv pins."
+  (setf *client-directories* (client-directories directory names instead))
+  (when (member nil *client-directories*)
+    (section system)
+    (observe system (format nil "not run: ~A is not restored under .guix-env/~A/ (COMPARISON.org says how)"
+                            system directory))
+    (uiop:quit 0))
+  (asdf:initialize-source-registry
+   `(:source-registry
+     ,@(mapcar (lambda (found) (list :directory found)) *client-directories*)
+     :inherit-configuration))
+  (let ((*standard-output* (make-broadcast-stream))
+        (*error-output* (make-broadcast-stream)))
+    (handler-bind ((warning #'muffle-warning))
+      (asdf:load-system system))))
+
 (load (merge-pathnames "binding.lisp" *spike-directory*))
 (load (merge-pathnames "hop.lisp" *spike-directory*))
+(unless (curl?)
+  (fmakunbound 'fetch-one-hop))         ; the adapter defines its own
+(ecase *client*
+  (:curl nil)
+  ;; One compilation unit: the two files of an adapter call each other.
+  (:drakma (with-compilation-unit ()
+             (load (merge-pathnames "drakma-hop.lisp" *spike-directory*))))
+  (:dexador (with-compilation-unit ()
+              (load (merge-pathnames "dexador-hop.lisp" *spike-directory*)))))
 (load (merge-pathnames "servers.lisp" *spike-directory*))
 
 ;;; Foreign memory

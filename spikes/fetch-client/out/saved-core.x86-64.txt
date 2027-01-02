@@ -22,5 +22,5 @@ $ scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load prob
    a file of TLS keys was written: NIL
 
 == conclusion
-   a saved executable: "pass: libcurl opened and initialized again, the variables removed, the hops as they should be"
+   a saved executable: "pass: the library opened again and initialized, the variables removed, the hops as they should be"
 [exit status 0]

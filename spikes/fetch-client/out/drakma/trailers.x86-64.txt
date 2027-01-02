@@ -1,0 +1,96 @@
+$ SPIKE_CLIENT=drakma scripts/sbcl-sealed.sh --non-interactive --load probes/common.lisp --load probes/trailers.lisp
+[drakma. Where a label below says curl, it is the client or its adapter; a handle is a socket or a TLS context. libcurl is loaded and not called.]
+   SPIKE_BREAK: NIL
+   the cap, octets: 16384
+
+== no trailers
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 36757)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 0
+   trailer lines the hop was given: 0
+   VmHWM growth, KiB: 22864
+   malloc's growth at a trailer line, most, KiB (curl's own): 0
+   octets Lisp allocated, KiB: 22808
+
+== 16 MB of trailers: 4,000 lines of 4,000 octets
+   failure: :TOO-LARGE
+   curl's code: NIL
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 33823)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16000000
+   trailer lines the hop was given: 5
+   VmHWM growth, KiB: 2320
+   malloc's growth at a trailer line, most, KiB (curl's own): 1
+   octets Lisp allocated, KiB: 2305
+
+== trailers of exactly the cap
+   answer, status: 200
+   headers: (("transfer-encoding" . "chunked"))
+   body octets: 5
+   connected to: ("127.0.0.1" 37629)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16384
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 752
+   malloc's growth at a trailer line, most, KiB (curl's own): 1
+   octets Lisp allocated, KiB: 690
+
+== one octet more than the cap
+   failure: :TOO-LARGE
+   curl's code: NIL
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 45111)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16385
+   trailer lines the hop was given: 16
+   VmHWM growth, KiB: 528
+   malloc's growth at a trailer line, most, KiB (curl's own): 1
+   octets Lisp allocated, KiB: 501
+
+== the same 16 MB, and a field HTTP/x: 100 in the head
+   failure: :TOO-LARGE
+   curl's code: NIL
+   curl's message: "more than 16384 octets of trailers"
+   condition: NIL
+   body octets delivered: 5
+   connected to: ("127.0.0.1" 38271)
+   used a proxy: NIL
+   octets of trailers sent, final line excluded: 16000000
+   trailer lines the hop was given: 5
+   VmHWM growth, KiB: 512
+   malloc's growth at a trailer line, most, KiB (curl's own): 0
+   octets Lisp allocated, KiB: 527
+
+== a Location, then HTTP/x: y
+   answer, status: 302
+   headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 35267)
+   used a proxy: NIL
+
+== a Location, then HTTP/1.1: 100, HTTP/1.1 : 100
+   answer, status: 302
+   headers: (("location" . "/next") ("http/1.1" . "100") ("http/1.1 " . "100")
+             ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 34185)
+   used a proxy: NIL
+
+== a Location, then HTTP/x: y
+   answer, status: 302
+   headers: (("location" . "/next") ("http/x" . "y") ("content-length" . "0"))
+   body octets: 0
+   connected to: ("127.0.0.1" 33759)
+   used a proxy: NIL
+
+== conclusion
+VERDICT 7 | pass | 16 MB of trailers stopped at 16384 octets, the peak grew by 2320 KiB, by 512 with a field HTTP/x: 100 in the head; exactly the cap passes, one octet more does not; such a field drops no Location
+[exit status 0]
